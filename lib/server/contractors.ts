@@ -6,6 +6,7 @@ import { generateTemporaryPassword, hashPassword } from './passwords'
 import { revokeAllSessions, type AdminSession } from './auth'
 import { postLedgerEntry, InsufficientBalanceError } from './ledger'
 import { awardReferralOnApproval, pushReferralNotifications } from './referrals'
+import { PROFESSION_VALUES } from '@/lib/contractor-profession'
 
 /**
  * Super admins manage every contractor; other admins only those whose "Added By" is them.
@@ -65,9 +66,20 @@ export const contractorDetailsSchema = z.object({
     .refine((v) => v === null || /^\d{6}$/.test(v), 'PIN code must be 6 digits.'),
   joiningDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Select a joining date.'),
   notes: optionalText(2000),
+  profession: z
+    .union([z.enum(PROFESSION_VALUES), z.literal('')])
+    .optional()
+    .transform((v) => (v ? v : null)),
 })
 
-export const createContractorSchema = contractorDetailsSchema.extend({
+const requiredProfession = z.enum(PROFESSION_VALUES, { error: 'Select a contractor profile.' })
+
+export const createContractorSchema = z.object({
+  name: z.string().trim().min(2, 'Enter the full name.').max(120),
+  mobile,
+  city: optionalText(80),
+  area: optionalText(120),
+  profession: requiredProfession,
   activateNow: z.boolean(),
 })
 
@@ -85,44 +97,39 @@ export interface IssuedCredentials {
   mustChangePassword?: boolean
 }
 
-// Store policy: the registered mobile number is both the username and the first password.
-// The contractor is forced to choose a new password on first login.
+// Same details as the contractor sign-up form. The mobile number is the username and the admin
+// sets the password, so the contractor is not forced to change it on first login.
 export async function createContractor(
   admin: AdminSession,
   input: CreateContractorInput,
+  password: string,
   addedByAdminId: number = admin.adminId,
+  referrerId: number | null = null,
 ): Promise<{ ok: true; credentials: IssuedCredentials } | { ok: false; error: string; field?: string }> {
   const username = input.mobile
-  const temporaryPassword = input.mobile
-  const passwordHash = await hashPassword(temporaryPassword)
+  const passwordHash = await hashPassword(password)
 
   try {
-    return await withTransaction(async (conn) => {
+    const outcome = await withTransaction(async (conn) => {
       const status: AccountStatus = input.activateNow ? 'active' : 'pending_approval'
       const result = await execute(
         `INSERT INTO contractors
-           (name, mobile, alternate_mobile, email, address, area, city, district, state, pin_code, joining_date, notes,
-            verification_status, account_status, approved_at, approved_by_admin_id, created_by_admin_id, added_by_admin_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (name, profession, mobile, area, city, joining_date, verification_status, account_status, approved_at,
+            approved_by_admin_id, created_by_admin_id, added_by_admin_id, referred_by_contractor_id)
+         VALUES (?, ?, ?, ?, ?, UTC_DATE(), ?, ?, ?, ?, ?, ?, ?)`,
         [
           input.name,
+          input.profession,
           input.mobile,
-          input.alternateMobile,
-          input.email,
-          input.address,
           input.area,
           input.city,
-          input.district,
-          input.state,
-          input.pinCode,
-          input.joiningDate,
-          input.notes,
           input.activateNow ? 'verified' : 'pending',
           status,
           input.activateNow ? new Date().toISOString().slice(0, 19).replace('T', ' ') : null,
           input.activateNow ? admin.adminId : null,
           admin.adminId,
           addedByAdminId,
+          referrerId,
         ],
         conn,
       )
@@ -130,7 +137,8 @@ export async function createContractor(
       const contractorCode = padCode('RTS-C-', contractorId, 5)
       await execute('UPDATE contractors SET contractor_code = ? WHERE id = ?', [contractorCode, contractorId], conn)
       await execute(
-        `INSERT INTO contractor_credentials (contractor_id, username, password_hash, must_change_password) VALUES (?, ?, ?, 1)`,
+        `INSERT INTO contractor_credentials (contractor_id, username, password_hash, must_change_password, password_changed_at)
+         VALUES (?, ?, ?, 0, UTC_TIMESTAMP())`,
         [contractorId, username, passwordHash],
         conn,
       )
@@ -163,11 +171,24 @@ export async function createContractor(
         },
         conn,
       )
+      // Created already active, so the referral bonus is due now rather than on a later approval.
+      const referralPushIds = input.activateNow && referrerId ? await awardReferralOnApproval(conn, contractorId) : []
       return {
         ok: true as const,
-        credentials: { contractorId, contractorCode, name: input.name, mobile: input.mobile, username, temporaryPassword },
+        referralPushIds,
+        credentials: {
+          contractorId,
+          contractorCode,
+          name: input.name,
+          mobile: input.mobile,
+          username,
+          temporaryPassword: password,
+          mustChangePassword: false,
+        } satisfies IssuedCredentials,
       }
     })
+    await pushReferralNotifications(outcome.referralPushIds)
+    return { ok: true, credentials: outcome.credentials }
   } catch (error) {
     if (isDuplicateKeyError(error)) {
       const message = String((error as Error).message)
@@ -185,6 +206,7 @@ export const contractorSignupSchema = z.object({
   mobile,
   city: optionalText(80),
   area: optionalText(120),
+  profession: requiredProfession,
 })
 
 export type ContractorSignupInput = z.infer<typeof contractorSignupSchema>
@@ -200,9 +222,9 @@ export async function registerContractor(
   try {
     return await withTransaction(async (conn) => {
       const result = await execute(
-        `INSERT INTO contractors (name, mobile, area, city, joining_date, verification_status, account_status, referred_by_contractor_id, added_by_admin_id)
-         VALUES (?, ?, ?, ?, UTC_DATE(), 'pending', 'pending_approval', ?, ?)`,
-        [input.name, input.mobile, input.area, input.city, referrerId, addedByAdminId],
+        `INSERT INTO contractors (name, profession, mobile, area, city, joining_date, verification_status, account_status, referred_by_contractor_id, added_by_admin_id)
+         VALUES (?, ?, ?, ?, ?, UTC_DATE(), 'pending', 'pending_approval', ?, ?)`,
+        [input.name, input.profession, input.mobile, input.area, input.city, referrerId, addedByAdminId],
         conn,
       )
       const contractorId = result.insertId
@@ -258,7 +280,7 @@ export async function updateContractorDetails(
     const result = await withTransaction(async (conn) => {
       const updated = await execute(
       `UPDATE contractors SET name = ?, mobile = ?, alternate_mobile = ?, email = ?, address = ?, area = ?, city = ?,
-         district = ?, state = ?, pin_code = ?, joining_date = ?, notes = ?${reassign ? ', added_by_admin_id = ?' : ''}
+         district = ?, state = ?, pin_code = ?, joining_date = ?, notes = ?, profession = ?${reassign ? ', added_by_admin_id = ?' : ''}
        WHERE id = ?`,
       [
         input.name,
@@ -273,6 +295,7 @@ export async function updateContractorDetails(
         input.pinCode,
         input.joiningDate,
         input.notes,
+        input.profession,
         ...(reassign ? [addedByAdminId] : []),
         contractorId,
       ],
@@ -681,6 +704,7 @@ export interface ContractorDetail {
   id: number
   contractor_code: string
   name: string
+  profession: string | null
   mobile: string
   alternate_mobile: string | null
   email: string | null

@@ -5,16 +5,13 @@ import { ContractorLiveSearch } from '@/components/admin/contractors/contractor-
 import { countOpenRedemptions } from '@/lib/server/admin-rewards'
 import { AssignPointsDialog } from '@/components/admin/contractors/assign-points-dialog'
 import { CONTRACTOR_PAGE_SIZE, listContractors } from '@/lib/server/contractors'
-import { ActionForm } from '@/components/admin/action-form'
 import { FormDialog } from '@/components/admin/form-dialog'
-import { CheckboxInput } from '@/components/admin/fields'
-import { ContractorFields } from '@/components/admin/contractors/contractor-fields'
+import { AddContractorForm } from '@/components/admin/contractors/add-contractor-form'
 import { ContractorRowActions } from '@/components/admin/contractors/contractor-row-actions'
 import { StoriesStrip, type Story } from '@/components/admin/dashboard/stories'
 import { listProductOptions } from '@/lib/server/catalogue-admin'
 import { EmptyState, fmtNumber, InitialsAvatar, PageHeader } from '@/components/admin/ui'
 import { cn } from '@/lib/utils'
-import { createContractorAction } from '../panel-actions'
 import { requireAdmin } from '@/lib/server/auth'
 import { listAdminOptions } from '@/lib/server/admins'
 
@@ -81,11 +78,8 @@ export default async function ContractorsPage({ searchParams }: { searchParams: 
               <span className="rounded-full bg-brand px-2 py-0.5 text-xs font-bold text-white">{fmtNumber(openClaims)}</span>
             ) : null}
           </Link>
-          <FormDialog triggerLabel="Add contractor" title="Add contractor" description="The mobile number becomes the username and the first password.">
-            <ActionForm action={createContractorAction} submitLabel="Create contractor">
-              <ContractorFields admins={adminOptions} defaultAddedBy={admin.adminId} />
-              <CheckboxInput label="Activate immediately (skip approval)" name="activateNow" defaultChecked />
-            </ActionForm>
+          <FormDialog triggerLabel="Add contractor" title="Add contractor" description="Same details as contractor sign-up. The mobile number becomes the username.">
+            <AddContractorForm admins={adminOptions} defaultAddedBy={admin.adminId} />
           </FormDialog>
           </div>
         }

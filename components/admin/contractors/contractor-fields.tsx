@@ -1,6 +1,7 @@
 import { FormGrid, SelectInput, TextArea, TextInput } from '@/components/admin/fields'
 import { toInputDate } from '@/components/admin/ui'
 import type { ContractorDetail } from '@/lib/server/contractors'
+import { CONTRACTOR_PROFESSIONS } from '@/lib/contractor-profession'
 
 export function ContractorFields({
   c,
@@ -34,6 +35,12 @@ export function ContractorFields({
         maxLength={10}
         defaultValue={c?.mobile}
         hint="Used as the login username."
+      />
+      <SelectInput
+        label="Contractor profile"
+        name="profession"
+        defaultValue={c?.profession ?? ''}
+        options={[{ value: '', label: 'Not set' }, ...CONTRACTOR_PROFESSIONS]}
       />
       <TextInput label="Alternate mobile" name="alternateMobile" inputMode="numeric" maxLength={10} defaultValue={c?.alternate_mobile ?? ''} />
       <TextInput label="Email" name="email" type="email" defaultValue={c?.email ?? ''} />
