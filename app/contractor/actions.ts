@@ -60,6 +60,7 @@ export async function contractorSignupAction(_prev: FormState, formData: FormDat
     mobile: formData.get('mobile') ?? '',
     city: formData.get('city') ?? undefined,
     area: formData.get('area') ?? undefined,
+    profession: formData.get('profession') ?? '',
   })
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Check your details and try again.' }
   const password = String(formData.get('password') ?? '')

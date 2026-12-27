@@ -7,7 +7,7 @@ import { InsufficientBalanceError } from '@/lib/server/ledger'
 import { passwordPolicyError } from '@/lib/server/passwords'
 import { completeCartRequest, saveCartRequestItems, setCartRequestStatus, type CartLineEdit } from '@/lib/server/enquiries'
 import { isUploadedFile, saveImageUpload } from '@/lib/server/media'
-import { referralSettingsSchema, saveReferralSettings } from '@/lib/server/referrals'
+import { referralSettingsSchema, resolveReferrer, saveReferralSettings } from '@/lib/server/referrals'
 import { addContractorPhoto, deleteContractorPhoto, finishContractorPhotoUpload, listContractorPhotos, photoOwner, type ContractorPhoto } from '@/lib/server/contractor-photos'
 import {
   adjustContractorPoints,
@@ -139,10 +139,25 @@ export async function createContractorAction(_: AdminActionState, fd: FormData):
   const admin = await requireAdmin()
   const parsed = parse(createContractorSchema, { ...entries(fd), activateNow: fd.get('activateNow') === 'on' })
   if ('error' in parsed) return { error: parsed.error }
+  const password = String(fd.get('password') ?? '')
+  const policy = passwordPolicyError(password)
+  if (policy) return { error: policy }
+  if (password !== String(fd.get('confirm') ?? '')) return { error: 'Passwords do not match.' }
+
+  const referralCode = String(fd.get('referralCode') ?? '').trim().slice(0, 30)
+  const referrer = referralCode ? await resolveReferrer(referralCode) : null
+  if (referralCode && !referrer) return { error: 'Referral code not found. Check the code or leave it empty.' }
+  if (referrer && referralCode.replace(/\D/g, '') === parsed.data.mobile) return { error: 'A contractor cannot refer themselves.' }
+
   const addedBy = await addedByFrom(admin, fd)
   if (typeof addedBy !== 'number') return addedBy
-  const result = await createContractor(admin, parsed.data, addedBy)
+
+  const upload = await uploadImage(fd, 'photo', admin.adminId)
+  if (upload && 'error' in upload) return { error: upload.error }
+
+  const result = await createContractor(admin, parsed.data, password, addedBy, referrer?.id ?? null)
   if (!result.ok) return { error: result.error }
+  if (upload) await setContractorPhoto({ type: 'admin', id: admin.adminId }, result.credentials.contractorId, upload.url)
   revalidatePath('/admin', 'layout')
   return { ok: true, message: 'Contractor created.', credentials: result.credentials }
 }

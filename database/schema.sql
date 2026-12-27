@@ -61,6 +61,7 @@ CREATE TABLE IF NOT EXISTS contractors (
   id                   BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   contractor_code      VARCHAR(20)     NULL,
   name                 VARCHAR(120)    NOT NULL,
+  profession           VARCHAR(30)     NULL,
   mobile               CHAR(10)        NOT NULL,
   alternate_mobile     CHAR(10)        NULL,
   email                VARCHAR(190)    NULL,

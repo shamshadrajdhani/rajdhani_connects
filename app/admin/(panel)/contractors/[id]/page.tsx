@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation'
 import { AlertTriangle, ArrowLeft, BookOpen, Coins, Gift, History, ShoppingBag, Clock, KeyRound, SlidersHorizontal } from 'lucide-react'
 import { canManageContractor, getContractorDetail, type AccountStatus, type StatusAction } from '@/lib/server/contractors'
 import { getContractorPerformance, listGifts } from '@/lib/server/admin-rewards'
+import { professionLabel } from '@/lib/contractor-profession'
 import { ActionForm } from '@/components/admin/action-form'
 import { FormDialog } from '@/components/admin/form-dialog'
 import { FormGrid, SelectInput, TextInput } from '@/components/admin/fields'
@@ -161,6 +162,8 @@ export default async function ContractorDetailPage({ params }: { params: Promise
             <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
               <dt className="text-ink-muted">Username</dt>
               <dd className="font-mono">{c.username}</dd>
+              <dt className="text-ink-muted">Profile</dt>
+              <dd>{professionLabel(c.profession) ?? 'Not set'}</dd>
               <dt className="text-ink-muted">Last login</dt>
               <dd>{c.last_login_at ? fmtDate(c.last_login_at) : 'Never'}</dd>
               <dt className="text-ink-muted">Address</dt>

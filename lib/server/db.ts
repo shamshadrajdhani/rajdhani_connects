@@ -148,6 +148,13 @@ async function runAdminOwnershipMigrations() {
     // Contractors an admin created before this column existed belong to that admin.
     await getPool().query('UPDATE contractors SET added_by_admin_id = created_by_admin_id WHERE created_by_admin_id IS NOT NULL')
   }
+  // Contractor profile (Plumber, Mistri, Painter, Other).
+  const [profession] = await getPool().query<RowDataPacket[]>(
+    "SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'contractors' AND column_name = 'profession'",
+  )
+  if (profession.length === 0) {
+    await getPool().query('ALTER TABLE contractors ADD COLUMN profession VARCHAR(30) NULL AFTER name')
+  }
 }
 
 // Kept in sync with database/schema.sql (photos the admin uploads to a contractor's gallery).

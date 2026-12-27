@@ -5,6 +5,7 @@ import { useActionState, useRef } from 'react'
 import { contractorSignupAction, type FormState } from '@/app/contractor/actions'
 import { AuthField, AuthError, AuthSubmit } from './auth-fields'
 import { SignupPhotoPicker } from './signup-photo-picker'
+import { CONTRACTOR_PROFESSIONS } from '@/lib/contractor-profession'
 
 export function SignupForm({ referralCode = '', admins = [] }: { referralCode?: string; admins?: { id: number; name: string; role: string }[] }) {
   const photoRef = useRef<Blob | null>(null)
@@ -18,6 +19,27 @@ export function SignupForm({ referralCode = '', admins = [] }: { referralCode?: 
       <SignupPhotoPicker onChange={(photo) => (photoRef.current = photo)} />
       <AuthField id="name" label="Full name" autoComplete="name" autoCapitalize="words" maxLength={120} />
       <AuthField id="mobile" label="Mobile number" type="tel" autoComplete="tel-national" inputMode="numeric" maxLength={10} />
+      <div className="flex flex-col gap-1.5">
+        <label htmlFor="profession" className="text-sm font-medium text-ink">
+          Contractor profile
+        </label>
+        <select
+          id="profession"
+          name="profession"
+          required
+          defaultValue=""
+          className="h-11 w-full rounded-lg border border-border bg-white px-3 text-[15px] text-ink outline-none focus-visible:border-brand focus-visible:ring-2 focus-visible:ring-brand/25"
+        >
+          <option value="" disabled>
+            Select your profile
+          </option>
+          {CONTRACTOR_PROFESSIONS.map((p) => (
+            <option key={p.value} value={p.value}>
+              {p.label}
+            </option>
+          ))}
+        </select>
+      </div>
       <div className="grid grid-cols-2 gap-3">
         <AuthField id="city" label="City" autoComplete="address-level2" autoCapitalize="words" required={false} maxLength={80} />
         <AuthField id="area" label="Area" autoCapitalize="words" required={false} maxLength={120} />
