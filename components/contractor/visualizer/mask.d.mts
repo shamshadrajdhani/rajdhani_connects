@@ -1,0 +1,1 @@
+export function isolate(data:Uint8ClampedArray,w:number,h:number,x:number,y:number,t:number):Uint8ClampedArray

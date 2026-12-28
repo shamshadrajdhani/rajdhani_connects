@@ -22,6 +22,7 @@ const server=http.createServer(async(req,res)=>{
   try{
     const pathname=new URL(req.url,'http://127.0.0.1').pathname;
     if(pathname==='/'){res.setHeader('Content-Type','text/html');res.end(fixture);return;}
+    if(pathname==='/studio/chair.glb'){res.setHeader('Content-Type','model/gltf-binary');res.end(await readFile(path.join(root,'public/studio/chair.glb')));return}
     if(!pathname.startsWith('/components/contractor/visualizer/')&&!pathname.startsWith('/node_modules/three/')){res.writeHead(404).end();return;}
     const name=path.resolve(root,'.'+decodeURIComponent(pathname));
     if(!name.startsWith(root+path.sep)){res.writeHead(403).end();return;}
@@ -62,6 +63,24 @@ try{
   const interior=await page.evaluate(()=>{const {engine}=window.fixture;engine.setView('kitchen',false,'interior');const a=engine.snapshot();engine.move(1,0);engine.zoom(.9);return [a,engine.snapshot()];});
   assert.notEqual(interior[0],interior[1],'walkthrough controls should move camera');
   await page.screenshot({path:'visualizer-test-output/kitchen.png'});
+  await page.evaluate(async()=>{
+    const {engine,rooms,finishFor,tile}=window.fixture
+    engine.build(rooms.map(r=>({...r,shape:'L',steps:true})))
+    engine.setView('living');engine.style('lite',true)
+    for(const layout of ['checker','basket','chevron','bookmatch']){
+      engine.applyDesigns({living:{floor:finishFor('floor',{mode:'tile',productId:tile.id,accent:tile.id,zone:'border',layout})}},[tile])
+      await new Promise(r=>setTimeout(r,100))
+      engine.snapshot()
+    }
+  })
+  await page.screenshot({path:'visualizer-test-output/night.png'})
+  await page.setViewportSize({width:390,height:844})
+  await page.evaluate(()=>{
+    const el=document.getElementById('viewport');el.style.width='390px';el.style.height='300px'
+    window.fixture.engine.style('balanced',false)
+  })
+  await page.waitForTimeout(350)
+  assert.ok(await page.evaluate(()=>window.fixture.engine.snapshot().length>5000),'mobile renderer resized')
   const errors=await page.evaluate(()=>window.fixture.errors);
   assert.deepEqual(errors,[],'renderer reported texture/context errors');assert.deepEqual(pageErrors,[],'browser runtime errors');
   await page.evaluate(()=>window.fixture.engine.dispose());

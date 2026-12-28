@@ -25,3 +25,20 @@ test('each surface has independent defaults',()=>{
   const a=finishFor('floor',{color:'#123456',layout:'staggered'});
   assert.equal(a.color,'#123456');assert.equal(a.layout,'staggered');assert.notEqual(finishFor('floor').color,a.color);
 });
+
+import {estimate,layoutPlan,shapeArea,openings} from '../components/contractor/visualizer/plan.mjs'
+import {isolate} from '../components/contractor/visualizer/mask.mjs'
+test('L area, placement, openings and installed cost',()=>{
+  assert.equal(shapeArea({...ROOMS[0],shape:'L',width:10,depth:10},'floor'),84)
+  assert.equal(openings({...ROOMS[0],door:3},'right').toFixed(1),'20.4')
+  assert.equal(openings(ROOMS[5],'back'),0)
+  const rooms=layoutPlan(ROOMS)
+  assert.ok(rooms[3].z>rooms[0].z)
+  const v=estimate(100,600,600,4,10,500,10,4,.3,200,300,100)
+  assert.deepEqual(v,{tiles:29,boxes:8,bags:2,kg:2.8,total:6080})
+  assert.equal(estimate(100,0,600,4,10,500,10,4,.3,200,300,100),null)
+})
+test('mask stays connected without wrapping or crossing furniture',()=>{
+ const rgb=Uint8ClampedArray.from([90,92,0,90,0,90].flatMap(n=>[n,n,n,255]))
+ assert.deepEqual([...isolate(rgb,3,2,0,0,10)].filter((_,i)=>i%4===3),[255,255,0,255,0,0])
+})

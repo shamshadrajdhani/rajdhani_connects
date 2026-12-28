@@ -6,9 +6,10 @@ import type { Product } from '@/lib/types'
 import { useCart } from '@/components/contractor/cart/cart-store'
 import { cn } from '@/lib/utils'
 import { drawWarped, orderCorners, pointInQuad, quadAspect, type Pt, type Quad } from './warp'
-
+import { isolate } from './mask.mjs'
 interface Area {
   id: number
+  mask?:HTMLCanvasElement
   /** Corners in photo pixels; 4 once placed (TL, TR, BR, BL). */
   points: Pt[]
   productId: string
@@ -112,7 +113,9 @@ export function TileVisualizer({ products }: { products: Product[] }) {
   const [photoNotice, setPhotoNotice] = useState('')
   const [photoError, setPhotoError] = useState('')
   const [added, setAdded] = useState(false)
-
+  const [tool,setTool]=useState('Corners'),[split,setSplit]=useState(0),[tolerance,setTolerance]=useState(40),[brush,setBrush]=useState(24)
+  const stroke=useRef<{id:number;point:Pt;mask:HTMLCanvasElement}|null>(null)
+  const layer=useRef<HTMLCanvasElement|null>(null)
   const active = areas.find((a) => a.id === activeId) ?? null
   const placing = active !== null && active.points.length < 4
   const productById = useMemo(() => new Map(products.map((p) => [p.id, p])), [products])
@@ -157,6 +160,7 @@ export function TileVisualizer({ products }: { products: Product[] }) {
       photo.height = h
       photo.getContext('2d')!.drawImage(img, 0, 0, w, h)
       photoRef.current = photo
+      setSplit(0);setTool('Corners');layer.current=null
 
       // Brightness-only copy of the photo, normalised so mid-grey walls become near white.
       // Multiplying it over the tiles keeps the room's shadows and light without tinting them.
@@ -242,20 +246,25 @@ export function TileVisualizer({ products }: { products: Product[] }) {
         const quad = area.points as Quad
         const pattern = buildPattern(area, quad)
         if (!pattern) continue
-        drawWarped(ctx, pattern, pattern.width, pattern.height, quad, 14)
+        const dest=ctx
+        if(area.mask&&!layer.current){layer.current=document.createElement('canvas');layer.current.width=photo.width;layer.current.height=photo.height}
+        const target=area.mask?layer.current!.getContext('2d')!:dest
+        if(area.mask)target.clearRect(0,0,photo.width,photo.height)
+        drawWarped(target, pattern, pattern.width, pattern.height, quad, 14)
         if (shadingRef.current && lighting > 0) {
-          ctx.save()
-          ctx.beginPath()
-          quad.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)))
-          ctx.closePath()
-          ctx.clip()
-          ctx.globalCompositeOperation = 'multiply'
-          ctx.globalAlpha = lighting
-          ctx.drawImage(shadingRef.current, 0, 0)
-          ctx.restore()
+          target.save()
+          target.beginPath()
+          quad.forEach((p, i) => (i ? target.lineTo(p.x, p.y) : target.moveTo(p.x, p.y)))
+          target.closePath()
+          target.clip()
+          target.globalCompositeOperation = 'multiply'
+          target.globalAlpha = lighting
+          target.drawImage(shadingRef.current, 0, 0)
+          target.restore()
         }
+        if(area.mask){target.save();target.globalCompositeOperation='destination-in';target.drawImage(area.mask,0,0);target.restore();dest.drawImage(layer.current!,0,0)}
       }
-
+      if(withOverlay&&split){ctx.save();ctx.beginPath();ctx.rect(0,0,photo.width*split/100,photo.height);ctx.clip();ctx.drawImage(photo,0,0);ctx.restore()}
       if (!withOverlay) return
       const r = Math.max(8, photo.width / 70) / Math.sqrt(view.scale)
       for (const area of areas) {
@@ -283,7 +292,7 @@ export function TileVisualizer({ products }: { products: Product[] }) {
         }
       }
     },
-    [areas, activeId, lighting, buildPattern, view.scale],
+    [split,areas, activeId, lighting, buildPattern, view.scale],
   )
 
   useEffect(() => {
@@ -359,9 +368,29 @@ export function TileVisualizer({ products }: { products: Product[] }) {
     return { x: clientX - parent.left - canvas.offsetLeft, y: clientY - parent.top - canvas.offsetTop }
   }
 
+  function paintMask(mask:HTMLCanvasElement,p:Pt,q:Pt){
+    const c=mask.getContext('2d')!
+    c.save();c.globalCompositeOperation=tool==='Protect'?'destination-out':'source-over'
+    c.lineCap='round';c.lineWidth=brush*2;c.beginPath();c.moveTo(p.x,p.y);c.lineTo(q.x+.01,q.y);c.stroke();c.restore()
+    update({mask})
+  }
   function onPointerDown(e: React.PointerEvent<HTMLDivElement>) {
     if (!photoRef.current) return
     e.currentTarget.setPointerCapture(e.pointerId)
+    if(tool!=='Corners'&&active){
+      const photo=photoRef.current,w=photo.width,h=photo.height
+      const p=toPhoto(e.clientX,e.clientY)
+      if(placing&&tool!=='Auto'){setTool('Corners');return}
+      const mask=active.mask??document.createElement('canvas')
+      if(!active.mask){mask.width=w;mask.height=h;mask.getContext('2d')!.fillRect(0,0,w,h)}
+      if(tool==='Auto'){
+        const pixels=photo.getContext('2d')!.getImageData(0,0,w,h)
+        pixels.data.set(isolate(pixels.data,w,h,p.x,p.y,tolerance));mask.getContext('2d')!.putImageData(pixels,0,0)
+        const points=active.points.length===4?active.points:[{x:0,y:0},{x:w,y:0},{x:w,y:h},{x:0,y:h}]
+        update({mask,points});setTool('Corners');setPhotoNotice('Similar connected colours selected. Adjust perspective using corners. Protect furniture or restore missed patches.')
+      }else {stroke.current={id:e.pointerId,point:p,mask};paintMask(mask,p,p)}
+      return
+    }
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
 
     if (pointers.current.size === 2) {
@@ -389,6 +418,8 @@ export function TileVisualizer({ products }: { products: Product[] }) {
   }
 
   function onPointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    const line=stroke.current
+    if(line&&line.id===e.pointerId){const q=toPhoto(e.clientX,e.clientY);paintMask(line.mask,line.point,q);line.point=q;return}
     if (!pointers.current.has(e.pointerId)) return
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
     const g = gesture.current
@@ -416,6 +447,7 @@ export function TileVisualizer({ products }: { products: Product[] }) {
   }
 
   function onPointerUp(e: React.PointerEvent<HTMLDivElement>) {
+    if(stroke.current?.id===e.pointerId){stroke.current=null;return}
     pointers.current.delete(e.pointerId)
     const g = gesture.current
     if (g?.kind === 'tap' && !g.moved && pointers.current.size === 0) handleTap(g.photo)
@@ -471,7 +503,8 @@ export function TileVisualizer({ products }: { products: Product[] }) {
       setPhotoNotice('No clear boundary found. Tap four corners manually for an accurate preview.')
       return
     }
-    if (active) update({ points })
+    setTool('Corners');setSplit(0)
+    if (active) update({ points,mask:undefined })
     else {
       const area = { ...newArea(), points }
       setAreas(all => [...all, area])
@@ -482,6 +515,7 @@ export function TileVisualizer({ products }: { products: Product[] }) {
   }
 
   function addArea() {
+    setTool('Corners');setSplit(0)
     const area = newArea(active?.productId)
     setAreas((all) => [...all, area])
     setActiveId(area.id)
@@ -562,6 +596,12 @@ export function TileVisualizer({ products }: { products: Product[] }) {
             </div>
             <p className="mt-2 text-[11px] text-ink-muted">Local edge detection works best on a clear single plane. Manual corners are always available.</p>
             {photoNotice && <p role="status" className="mt-2 text-xs text-ink">{photoNotice}</p>}
+            {active&&<div className="mt-3 flex flex-wrap gap-2 text-xs">
+            {['Corners','Auto','Protect','Restore'].map(t=><button key={t} disabled={placing&&['Protect','Restore'].includes(t)} className={'rounded-lg border p-2 '+(tool===t?'bg-brand-strong text-white':'')} onClick={()=>setTool(t)}>{t}</button>)}
+            <button onClick={()=>{update({mask:undefined});setTool('Corners')}}>Clear mask</button>
+            {tool==='Auto'&&<label>Tap the surface. Colour tolerance {tolerance}<input type="range" min="5" max="110" value={tolerance} onChange={e=>setTolerance(+e.target.value)}/></label>}
+            {['Protect','Restore'].includes(tool)&&<label>Brush size <input type="range" min="2" max="90" value={brush} onChange={e=>setBrush(+e.target.value)}/></label>}
+            <label className="flex w-full items-center gap-2">After<input className="flex-1" type="range" value={split} onChange={e=>setSplit(+e.target.value)}/>Before</label></div>}
           </div>
           <div className={fullscreen ? 'fixed inset-0 z-[70] flex flex-col bg-black' : 'relative'}>
             {fullscreen && (
@@ -712,7 +752,7 @@ export function TileVisualizer({ products }: { products: Product[] }) {
                   <input type="checkbox" checked={active.grout} onChange={(e) => update({ grout: e.target.checked })} className="accent-brand" />
                   Grout lines
                 </label>
-                <button type="button" onClick={() => update({ points: [] })} className="inline-flex h-8 items-center gap-1 rounded-full border border-border px-3 text-[12px] font-medium text-ink">
+                <button type="button" onClick={() => {setTool('Corners');update({points:[],mask:undefined})}} className="inline-flex h-8 items-center gap-1 rounded-full border border-border px-3 text-[12px] font-medium text-ink">
                   <RotateCcw className="size-3.5" aria-hidden="true" />
                   Redo corners
                 </button>
