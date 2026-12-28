@@ -79,10 +79,11 @@ function furniture(g,m,r,w,d) {
   const k=r.kind;
   if(k==='living'){
     const sw=Math.min(2.65,w*.60);const z=-d/2+.61;
-    box(f,m.walnut,sw,.2,.89,0,.18,z);box(f,m.cream,sw,.21,.86,0,.38,z);
-    box(f,m.cream,sw,.62,.19,0,.7,z-.36);
-    for(const x of [-sw/2+.12,sw/2-.12])box(f,m.cream,.23,.45,.88,x,.52,z);
-    for(let i=0;i<3;i++){const x=(i-1)*sw/3;box(f,m.linen,sw/3-.08,.13,.52,x,.53,z+.04);box(f,i===1?m.fabric:m.cream,.51,.37,.15,x,.77,z-.23);}
+    const sofa=group(f,0,0,z);sofa.name='sofa-fallback'
+    box(sofa,m.walnut,sw,.2,.89,0,.18,0);box(sofa,m.cream,sw,.21,.86,0,.38,0);
+    box(sofa,m.cream,sw,.62,.19,0,.7,-.36);
+    for(const x of [-sw/2+.12,sw/2-.12])box(sofa,m.cream,.23,.45,.88,x,.52,0);
+    for(let i=0;i<3;i++){const x=(i-1)*sw/3;box(sofa,m.linen,sw/3-.08,.13,.52,x,.53,.04);box(sofa,i===1?m.fabric:m.cream,.51,.37,.15,x,.77,-.23);}
     box(f,m.rug,w*.65,.016,d*.48,0,.015,.4);
     box(f,m.oak,1.22,.1,.65,0,.52,.25);
     for(const x of [-.51,.51])for(const z2 of [-.24,.24])box(f,m.walnut,.07,.46,.07,x,.24,.25+z2);
@@ -216,6 +217,7 @@ export function createRoomEngine(host,callbacks){
   const images=new Map()
   let night=false,recording=false,stopFilm=false,level=.6
   const lampLights=[]
+  const sofaAsset=new GLTFLoader().loadAsync('/studio/sofa.glb').then(v=>v.scene).catch(()=>null)
   const chairAsset=new GLTFLoader().loadAsync('/studio/chair.glb').then(v=>v.scene).catch(()=>null)
   function lighting(){
     ambient.intensity=night?.48+level*.35:1.05+level*1.6
@@ -296,6 +298,14 @@ export function createRoomEngine(host,callbacks){
       light.position.set(0,h-.29,0);g.add(light);lampLights.push(light)
       for(const x of [-.3,.3])for(const z of [-.28,.28])cylinder(decor,materialLibrary.light,.07,.07,.022,x*w,h-.025,z*d)
       const f=furniture(g,materialLibrary,r,w,d);
+      if(r.kind==='living')sofaAsset.then(model=>{
+        if(!model||dead||token!==sceneToken)return
+        const replacement=model.clone(true),fallback=f.getObjectByName('sofa-fallback')
+        if(!fallback)return
+        replacement.position.copy(fallback.position);replacement.scale.x=Math.min(2.65,w*.60)/2.65
+        replacement.traverse(o=>{if(o.isMesh){o.castShadow=o.receiveShadow=true;o.geometry=o.geometry.clone();o.material=Array.isArray(o.material)?o.material.map(m=>m.clone()):o.material.clone()}})
+        fallback.visible=false;f.add(replacement);dirty=true
+      })
       if(['living','bedroom'].includes(r.kind)&&!r.steps&&w>3.4&&d>3.1)chairAsset.then(model=>{
         if(!model||dead||token!==sceneToken)return
         const chair=model.clone(true);chair.position.set(-w/2+.58,0,d/2-.67);chair.rotation.y=2.55

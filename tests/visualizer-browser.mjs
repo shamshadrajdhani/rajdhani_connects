@@ -23,7 +23,7 @@ const server=http.createServer(async(req,res)=>{
     const pathname=new URL(req.url,'http://127.0.0.1').pathname;
     if(pathname==='/'){res.setHeader('Content-Type','text/html');res.end(fixture);return;}
     if(pathname==='/studio/surface-worker.mjs'){res.setHeader('Content-Type','text/javascript');res.end(await readFile(path.join(root,'public/studio/surface-worker.mjs')));return}
-    if(pathname==='/studio/chair.glb'){res.setHeader('Content-Type','model/gltf-binary');res.end(await readFile(path.join(root,'public/studio/chair.glb')));return}
+    if(['/studio/chair.glb','/studio/sofa.glb'].includes(pathname)){res.setHeader('Content-Type','model/gltf-binary');res.end(await readFile(path.join(root,'public'+pathname)));return}
     if(!pathname.startsWith('/components/contractor/visualizer/')&&!pathname.startsWith('/node_modules/three/')){res.writeHead(404).end();return;}
     const name=path.resolve(root,'.'+decodeURIComponent(pathname));
     if(!name.startsWith(root+path.sep)){res.writeHead(403).end();return;}
