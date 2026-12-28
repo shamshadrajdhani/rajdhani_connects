@@ -106,6 +106,7 @@ export interface Product {
   /** Reward points per unit, when the admin set them. */
   points?: number
   /** Flat tile-face image for the Visualizer. */
+  studio?: import('@/lib/server/studio').Spec
   texture?: string
   /** Real tile size in mm (keeps rectangular tiles in proportion). */
   tileSizeMm?: { width: number; height: number }
