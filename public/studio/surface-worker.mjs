@@ -18,7 +18,7 @@ self.onmessage=async({data:{id,width,height,rgba,x,y,prior,target}})=>{
   if(target){
    self.postMessage({id,status:'Loading local room classification model…'})
    await (runtimeLoading??=runtime().catch(e=>{runtimeLoading=null;throw e}))
-   await (semanticLoading??=lib.pipeline('image-segmentation',semanticModel,{device:'wasm',dtype:'q8',revision:'ea24b2d'}).then(v=>{segmenter=v}).catch(e=>{semanticLoading=null;throw e}))
+   await (semanticLoading??=lib.pipeline('image-segmentation',semanticModel,{device:'wasm',dtype:'q8',revision:'ea24b2d'}).then(v=>{segmenter=v;const ip=v.processor?.image_processor??v.processor;if(ip?.size?.shortest_edge)ip.size={shortest_edge:480,longest_edge:640}}).catch(e=>{semanticLoading=null;throw e}))
   }else if(!model){self.postMessage({id,status:'Loading free local model…'});await (loading??=load().catch(e=>{loading=null;throw e}))}
   self.postMessage({id,status:'Selecting surface on-device…'})
   const rgb=new Uint8ClampedArray(width*height*3)

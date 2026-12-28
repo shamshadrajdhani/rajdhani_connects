@@ -38,8 +38,7 @@ try{
   await page.waitForURL(u=>!u.pathname.endsWith('/login'),{timeout:30000})
   await page.goto(base+'/contractor/visualizer')
   await page.getByRole('heading',{name:'3D Room Studio'}).waitFor({timeout:45000})
-  const dismiss=page.getByRole('button',{name:'Got it',exact:true})
-  if(await dismiss.waitFor({state:'visible',timeout:4000}).then(()=>true).catch(()=>false))await dismiss.click()
+  assert.equal(await page.locator('[aria-labelledby="install-title"]').isVisible(),false,'installation promo must not obstruct studio')
   console.log('Authenticated contractor',user)
   return {context,page}
  }

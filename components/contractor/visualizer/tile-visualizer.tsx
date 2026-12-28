@@ -116,12 +116,15 @@ export function TileVisualizer({ products }: { products: Product[] }) {
   const [added, setAdded] = useState(false)
   const [tool,setTool]=useState('Corners'),[split,setSplit]=useState(0),[tolerance,setTolerance]=useState(40),[brush,setBrush]=useState(24)
   const workerRef=useRef<Worker|null>(null)
+  const workerMode=useRef<"semantic"|"prompt"|null>(null)
   const [smartBusy,setSmartBusy]=useState(false)
   useEffect(()=>()=>workerRef.current?.terminate(),[])
   async function smart(photo:HTMLCanvasElement,p:Pt,area:Area,prior?:number[][],target?:'wall'|'floor'|'ceiling'){
     if(smartBusy)return
     setSmartBusy(true)
     try{
+      const mode=target?'semantic':'prompt'
+      if(workerMode.current!==mode){workerRef.current?.terminate();workerRef.current=null;workerMode.current=mode}
       const worker=workerRef.current??(workerRef.current=new Worker('/studio/surface-worker.mjs',{type:'module'}))
       const c=document.createElement('canvas'),scale=Math.min(1,1024/Math.max(photo.width,photo.height))
       c.width=Math.round(photo.width*scale);c.height=Math.round(photo.height*scale)

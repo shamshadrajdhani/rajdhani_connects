@@ -94,7 +94,7 @@ try{
   assert.ok(upper.length>5000,'multistorey scene renders')
   if(process.env.STUDIO_TEST_MODEL==='1'){
     const result=await page.evaluate(async()=>{
-      const worker=new Worker('/studio/surface-worker.mjs',{type:'module'})
+      let worker=new Worker('/studio/surface-worker.mjs',{type:'module'})
       const run=async(rgba,width,height,x,y,id,target)=>new Promise((resolve,reject)=>{
         const timeout=setTimeout(()=>reject(Error('Local model test timed out')),180000)
         worker.onmessage=({data})=>{if(data.status){console.log(data.status);return}clearTimeout(timeout);data.error?reject(Error(data.error)):resolve({alpha:data.alpha,length:data.alpha.length,semantic:data.semantic})}
@@ -102,7 +102,7 @@ try{
         worker.postMessage({id,width,height,rgba,x,y,target},[rgba.buffer])
       })
       try{
-        const tests=[]
+        const tests=[],photos=[]
         for(let i=0;i<3;i++){
           const width=192,height=144,rgba=new Uint8ClampedArray(width*height*4),truth=new Uint8Array(width*height)
           for(let y=0;y<height;y++)for(let x=0;x<width;x++){const p=y*width+x,inside=x>35+i*6&&x<155&&y>24&&y<115;truth[p]=inside?1:0;rgba.set(inside?[210,170+i*10,90,255]:[50,90,140,255],p*4)}
@@ -119,6 +119,10 @@ try{
           const rgba=ctx.getImageData(0,0,c.width,c.height).data,prior=detectSurface(rgba,c.width,c.height,'floor')
           const {alpha,length}=await run(rgba,c.width,c.height,(prior?.seed.x??.5)*c.width,(prior?.seed.y??.80)*c.height,10+i)
           tests.push({type:'real-photo',id:i,length,selected:alpha.filter((v,j)=>j%4===3&&v===255).length,automaticPrior:!!prior})
+          photos.push({i,c,ctx})
+        }
+        worker.terminate();worker=new Worker('/studio/surface-worker.mjs',{type:'module'})
+        for(const {i,c,ctx} of photos){
           for(const target of ['floor','wall','ceiling']){
             const pixels=ctx.getImageData(0,0,c.width,c.height).data
             try{

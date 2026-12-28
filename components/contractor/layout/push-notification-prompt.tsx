@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { BellRing, X } from 'lucide-react'
+import { usePathname } from 'next/navigation'
 import { getPushPublicKeyAction, savePushSubscriptionAction } from '@/app/contractor/push-actions'
 
 const SNOOZE_KEY = 'rc-push-prompt-snooze'
@@ -85,6 +86,7 @@ export async function subscribeDevice(fresh = false): Promise<SubscribeResult> {
 }
 
 export function PushNotificationPrompt() {
+  const pathname=usePathname()
   const [visible, setVisible] = useState(false)
   const [busy, setBusy] = useState(false)
   const [blocked, setBlocked] = useState(false)
@@ -127,7 +129,7 @@ export function PushNotificationPrompt() {
     }
   }
 
-  if (!visible) return null
+  if (!visible || pathname==='/contractor/visualizer') return null
 
   return (
     <div
