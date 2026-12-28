@@ -1,0 +1,2 @@
+export function detectSurface(rgba:Uint8ClampedArray,w:number,h:number,target:'wall'|'floor'|'ceiling'):{points:number[][];seed:{x:number;y:number};confidence:number}|null
+export function maskQuality(data:Uint8Array,offset:number,w:number,h:number,quad:number[][]):{coverage:number;leakage:number;score:number}

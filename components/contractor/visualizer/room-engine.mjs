@@ -209,7 +209,7 @@ export function createRoomEngine(host,callbacks){
   const ambient=new THREE.HemisphereLight('#f8f0de','#777d88',2.15);scene.add(ambient);
   const sun=new THREE.DirectionalLight('#fff4df',2.55);sun.position.set(5,11,7);sun.castShadow=true;
   sun.shadow.mapSize.set(1536,1536);sun.shadow.bias=-.00025;sun.shadow.normalBias=.035;
-  Object.assign(sun.shadow.camera,{left:-12,right:12,top:12,bottom:-12,near:.5,far:40});scene.add(sun);
+  Object.assign(sun.shadow.camera,{left:-12,right:12,top:12,bottom:-12,near:.5,far:40});scene.add(sun);scene.add(sun.target);
   let root=new THREE.Group(), roomObjects=new Map(), surfaces=new Map(), allRooms=[], currentRoom='', house=false, roof=false, furnitureVisible=true, interior=false, view='orbit', dead=false, frame=0, version=0;
   let selected='', activeSurface='floor', before=false, applied={}, products=[], sceneToken=0;
   let materialLibrary;scene.add(root);
@@ -252,7 +252,7 @@ export function createRoomEngine(host,callbacks){
     mesh.geometry.dispose();mesh.geometry=geo;mesh.material.side=THREE.DoubleSide;mesh.castShadow=true
   }
   function surface(g,r,id,w,h,d,x,y,z){
-    const base=finishFor(id);const material=new THREE.MeshStandardMaterial({color:base.color,roughness:.82,metalness:0});
+    const base=finishFor(id);const material=new THREE.MeshPhysicalMaterial({color:base.color,roughness:.82,metalness:0,clearcoat:0,clearcoatRoughness:.3});
     const mesh=box(g,material,w,h,d,x,y,z);mesh.castShadow=false;mesh.userData={room:r.id,surface:id};
     const size=surfaceSize(r,id);
     surfaces.set(r.id+':'+id,{mesh,base,size,token:0});
@@ -383,6 +383,10 @@ export function createRoomEngine(host,callbacks){
       camera.position.set(o.g.position.x+span*.84,o.g.position.y+span*.76+o.h*.43,o.g.position.z+span*1.02);
       controls.minDistance=1.1;controls.maxDistance=span*3.8;
     }
+    const shadowSpan=whole?Math.max(12,...allRooms.map(r=>Math.hypot(r.x-controls.target.x,r.z-controls.target.z)+Math.max(r.width,r.depth)*FT/2)):Math.max(o.w,o.d,o.h)*.85+1
+    sun.target.position.copy(controls.target)
+    sun.position.copy(controls.target).add(new THREE.Vector3(shadowSpan*.7,shadowSpan*1.3,shadowSpan*.95))
+    Object.assign(sun.shadow.camera,{left:-shadowSpan,right:shadowSpan,top:shadowSpan,bottom:-shadowSpan,near:.2,far:shadowSpan*4});sun.shadow.camera.updateProjectionMatrix()
     controls.update();dirty=true;
   }
   function markSelected(roomId,id){selected=roomId;activeSurface=id;const s=surfaces.get(roomId+':'+id);outline.geometry.dispose();outline.geometry=s?new THREE.EdgesGeometry(s.mesh.geometry):new THREE.BufferGeometry();dirty=true;}
@@ -394,7 +398,7 @@ export function createRoomEngine(host,callbacks){
       const product=items.find(p=>p.id===finish.productId);
       const mat=s.mesh.material;
       if(mat.map){mat.map.dispose();mat.map=null;}
-      mat.color.set(finish.color);mat.roughness=1-Math.max(.04,Math.min(.93,finish.gloss));mat.metalness=0;mat.needsUpdate=true;
+      mat.color.set(finish.color);mat.roughness=1-Math.max(.04,Math.min(.93,finish.gloss));mat.metalness=0;mat.clearcoat=finish.mode==='tile'?Math.max(0,(finish.gloss-.4)*1.35):0;mat.clearcoatRoughness=Math.max(.075,1-finish.gloss);mat.needsUpdate=true;
       if(finish.mode!=='tile'||!product?.texture){
         if(id==='floor'&&(original||!designs[rid]?.[id])){const c=canvas(256,256),ctx=c.getContext('2d');ctx.fillStyle='#e1d7c7';ctx.fillRect(0,0,256,256);for(let i=0;i<24;i++){ctx.strokeStyle='rgba(135,120,105,.13)';ctx.beginPath();ctx.moveTo(0,(i*59)%256);ctx.bezierCurveTo(70,(i*31)%256,168,(i*81)%256,256,(i*93)%256);ctx.stroke();}const t=texturePattern(c,finish,600,600);t.repeat.set(s.size[0]*FT/.6/2,s.size[1]*FT/.6/2);mat.map=t;mat.color.set('#fff');mat.needsUpdate=true;}
         dirty=true;continue;
