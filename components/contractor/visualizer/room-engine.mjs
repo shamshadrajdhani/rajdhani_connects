@@ -237,6 +237,18 @@ export function createRoomEngine(host,callbacks){
   function render(){if(dead)return;const changed=!recording&&controls.update();if(dirty||changed){updateCutaway();renderer.render(scene,camera);dirty=false;}frame=requestAnimationFrame(render);}
   function resize(){const w=host.clientWidth,h=host.clientHeight;if(w<1||h<1)return;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();dirty=true;}
   const resizeObserver=new ResizeObserver(resize);resizeObserver.observe(host);
+  function cutOpening(mesh,w,h,cx,ow,oh,isWindow,right=false){
+    const lo=Math.max(-w/2+.001,cx-ow/2),hi=Math.min(w/2-.001,cx+ow/2)
+    const bottom=isWindow?Math.max(.01,Math.min(h-oh-.01,1.65-oh/2)):0,top=Math.min(h-.01,bottom+oh)
+    const shape=new THREE.Shape();shape.moveTo(-w/2,0)
+    if(!isWindow){shape.lineTo(lo,0);shape.lineTo(lo,top);shape.lineTo(hi,top);shape.lineTo(hi,0)}
+    shape.lineTo(w/2,0);shape.lineTo(w/2,h);shape.lineTo(-w/2,h);shape.closePath()
+    if(isWindow){const hole=new THREE.Path();hole.moveTo(lo,bottom);hole.lineTo(lo,top);hole.lineTo(hi,top);hole.lineTo(hi,bottom);hole.closePath();shape.holes.push(hole)}
+    const geo=new THREE.ShapeGeometry(shape),uv=geo.attributes.uv
+    for(let i=0;i<uv.count;i++)uv.setXY(i,(uv.getX(i)+w/2)/w,uv.getY(i)/h)
+    geo.translate(0,-h/2,0);if(right)geo.rotateY(-Math.PI/2)
+    mesh.geometry.dispose();mesh.geometry=geo;mesh.material.side=THREE.DoubleSide;mesh.castShadow=true
+  }
   function surface(g,r,id,w,h,d,x,y,z){
     const base=finishFor(id);const material=new THREE.MeshStandardMaterial({color:base.color,roughness:.82,metalness:0});
     const mesh=box(g,material,w,h,d,x,y,z);mesh.castShadow=false;mesh.userData={room:r.id,surface:id};
@@ -275,6 +287,8 @@ export function createRoomEngine(host,callbacks){
         for(let j=0;j<9;j++)cylinder(wing,materialLibrary.linen,.028,.037,1.62,j*.027*sign,1.48,.022*Math.sin(j*2))
       }
       if(r.kind!=='terrace'){
+        cutOpening(back,w,h,bk.position.x,(r.window??4)*FT,3.4*FT,true)
+        if(r.shape!=='L')cutOpening(right,d,h,door.position.z,(r.door??2.6)*FT,6.8*FT,false,true)
         const daylight=new THREE.PointLight('#e2edff',3,Math.max(w,d)*1.4,2);daylight.position.set(bk.position.x,1.65,-d/2+.18);g.add(daylight);daylight.userData.daylight=true;lampLights.push(daylight)
         box(decor,materialLibrary.ceramic,(r.window??4)*FT+.15,.055,.22,bk.position.x,1.65-3.4*FT/2,-d/2+.06)
       }
@@ -335,7 +349,7 @@ export function createRoomEngine(host,callbacks){
       wall.right.visible=house||interior||x<=w/2+.1;
       if(activeSurface==='ceiling'&&r.id===currentRoom&&!house&&interior)ceiling.visible=true;
       else ceiling.visible=roof&&(house||interior);
-      f.visible=furnitureVisible;bk.visible=wall.back.visible&&r.kind!=='terrace';door.visible=wall.right.visible&&r.kind!=='terrace';for(const side of [wall.front,wall.right])if(side.userData.returnMesh)side.userData.returnMesh.visible=side.visible;
+      for(const lamp of lampLights)if(lamp.parent===g)lamp.visible=!house||r.id===currentRoom;f.visible=furnitureVisible;bk.visible=wall.back.visible&&r.kind!=='terrace';door.visible=wall.right.visible&&r.kind!=='terrace';for(const side of [wall.front,wall.right])if(side.userData.returnMesh)side.userData.returnMesh.visible=side.visible;
     }
     const entry=surfaces.get(selected+':'+activeSurface);outline.visible=!recording&&!!entry&&entry.mesh.visible&&entry.mesh.parent.visible&&!before&&!house;
     if(outline.visible){entry.mesh.updateWorldMatrix(true,false);outline.position.setFromMatrixPosition(entry.mesh.matrixWorld);entry.mesh.matrixWorld.decompose(outline.position,outline.quaternion,outline.scale);}

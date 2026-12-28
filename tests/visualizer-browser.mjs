@@ -22,6 +22,7 @@ const server=http.createServer(async(req,res)=>{
   try{
     const pathname=new URL(req.url,'http://127.0.0.1').pathname;
     if(pathname==='/'){res.setHeader('Content-Type','text/html');res.end(fixture);return;}
+    if(pathname==='/studio/surface-worker.mjs'){res.setHeader('Content-Type','text/javascript');res.end(await readFile(path.join(root,'public/studio/surface-worker.mjs')));return}
     if(pathname==='/studio/chair.glb'){res.setHeader('Content-Type','model/gltf-binary');res.end(await readFile(path.join(root,'public/studio/chair.glb')));return}
     if(!pathname.startsWith('/components/contractor/visualizer/')&&!pathname.startsWith('/node_modules/three/')){res.writeHead(404).end();return;}
     const name=path.resolve(root,'.'+decodeURIComponent(pathname));
@@ -84,6 +85,21 @@ try{
   await page.evaluate(()=>{const {engine,rooms}=window.fixture;engine.build(rooms.map((r,i)=>({...r,level:i%3,furnAngle:15})));engine.setView('living',true)})
   const upper=await page.evaluate(()=>window.fixture.engine.snapshot())
   assert.ok(upper.length>5000,'multistorey scene renders')
+  if(process.env.STUDIO_TEST_MODEL==='1'){
+    const result=await page.evaluate(async()=>{
+      const worker=new Worker('/studio/surface-worker.mjs',{type:'module'})
+      const width=192,height=144,rgba=new Uint8ClampedArray(width*height*4)
+      for(let y=0;y<height;y++)for(let x=0;x<width;x++){const i=(y*width+x)*4,inside=x>35&&x<155&&y>24&&y<115;rgba.set(inside?[210,170,90,255]:[50,90,140,255],i)}
+      try{return await new Promise((resolve,reject)=>{
+        const timeout=setTimeout(()=>reject(Error('Local model test timed out')),180000)
+        worker.onmessage=({data})=>{if(data.status)return;clearTimeout(timeout);data.error?reject(Error(data.error)):resolve({length:data.alpha.length,selected:data.alpha.filter((v,i)=>i%4===3&&v===255).length})}
+        worker.onerror=e=>reject(Error(e.message))
+        worker.postMessage({id:1,width,height,rgba,x:90,y:70},[rgba.buffer])
+      })}finally{worker.terminate()}
+    })
+    assert.equal(result.length,192*144*4);assert.ok(result.selected>0,'local mask returned nonempty pixels')
+    console.log('SlimSAM browser inference passed')
+  }
   const errors=await page.evaluate(()=>window.fixture.errors);
   assert.deepEqual(errors,[],'renderer reported texture/context errors');assert.deepEqual(pageErrors,[],'browser runtime errors');
   await page.evaluate(()=>window.fixture.engine.dispose());

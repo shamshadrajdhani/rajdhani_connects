@@ -24,6 +24,6 @@ export function projectQuote(rooms,designs,products,waste,rates){
   if(q&&product.studio?.stock!=null&&q.boxes>product.studio.stock)missing.add(product.name+' · Insufficient stock')
   return {id,name:product.name,area,tiles:q?.tiles??null,boxes:q?.boxes??null,cost:q&&price!=null?q.total:null}
  })
- const install=estimate(tiled,600,600,1,0,0,...rates)
+ const install=estimate(tiled,600,600,1,0,0,...rates.map((v,i)=>i===3&&tiled===0?0:v))
  return {items,missing:[...missing],tiled,paint,bags:install?.bags??0,kg:install?.kg??0,material,total:material+(install?.total??0)}
 }

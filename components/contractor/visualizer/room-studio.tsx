@@ -10,6 +10,7 @@ import { shapeArea, openings, estimate, layoutPlan } from './plan.mjs'
 import { shareRoom } from '@/app/contractor/studio-actions'
 import { HousePlan } from './house-plan'
 import { ProjectQuote } from './project-quote'
+import { overlaps } from './project.mjs'
 import { ARPreview } from './ar-preview'
 function download(blob:Blob,name:string){
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
@@ -131,7 +132,7 @@ export function RoomStudio({products,templates,saved}:{products:Product[];templa
   }
   function applyWalls(){setBefore(false);setDesigns(old=>({...old,[roomId]:{...old[roomId],...Object.fromEntries(['front','back','left','right'].map(id=>[id,{...finish}]))}}));setNotice('Finish applied to all four walls.')}
   function selectRoom(id:string){setRoomId(id);setSurface('floor');setHouse(false);setBefore(false);setRoof(false);setNotice('')}
-  function changeDimension(key:'width'|'depth'|'height',value:number){setDimensions(old=>({...old,[roomId]:{width:room.width,depth:room.depth,height:room.height,...old[roomId],[key]:value}}))}
+  function changeDimension(key:'width'|'depth'|'height',value:number){if(room.planX!=null||room.planZ!=null){const candidate={...room,[key]:value};if(rooms.some(r=>r.id!==room.id&&overlaps(r,candidate))){setNotice('Room overlaps another room. Move it first.');return}}setDimensions(old=>({...old,[roomId]:{width:room.width,depth:room.depth,height:room.height,...old[roomId],[key]:value}}))}
   function clearSurface(){setDesigns(old=>{const next={...old,[roomId]:{...old[roomId]}};delete next[roomId][surface];return next});setBefore(false);setNotice('Surface reset.')}
   function clearRoom(){setDesigns(old=>{const next={...old};delete next[roomId];return next});setBefore(false);setNotice('Room finishes reset.')}
   async function save(share=false){
