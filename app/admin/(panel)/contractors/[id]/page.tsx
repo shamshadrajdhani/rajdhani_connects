@@ -6,6 +6,7 @@ import { getContractorPerformance, listGifts } from '@/lib/server/admin-rewards'
 import { professionLabel } from '@/lib/contractor-profession'
 import { ActionForm } from '@/components/admin/action-form'
 import { FormDialog } from '@/components/admin/form-dialog'
+import { ImageUploadField } from '@/components/admin/image-upload-field'
 import { FormGrid, SelectInput, TextInput } from '@/components/admin/fields'
 import { ContractorFields } from '@/components/admin/contractors/contractor-fields'
 import { ContractorAppPanels } from '@/components/admin/contractors/contractor-app-panels'
@@ -17,6 +18,7 @@ import { DataTable, EmptyState, fmtCurrency, fmtDate, fmtNumber, InitialsAvatar,
 import {
   adjustPointsAction,
   assignGiftAction,
+  contractorPhotoAction,
   contractorStatusAction,
   resetPasswordAction,
   unlockContractorAction,
@@ -91,6 +93,10 @@ export default async function ContractorDetailPage({ params }: { params: Promise
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
           <FormDialog triggerLabel="Edit details" title="Edit contractor" variant="edit">
+            <ActionForm action={contractorPhotoAction} submitLabel={c.photo_url ? 'Save photo' : 'Upload photo'} className="border-b border-lux-line pb-5">
+              <input type="hidden" name="id" value={c.id} />
+              <ImageUploadField label="Profile photo" name="photoUrl" fileName="photoFile" defaultValue={c.photo_url} />
+            </ActionForm>
             <ActionForm action={updateContractorAction} submitLabel="Save changes">
               <input type="hidden" name="id" value={c.id} />
               <ContractorFields c={c} admins={adminOptions} defaultAddedBy={c.added_by_admin_id} />
