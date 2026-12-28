@@ -1,15 +1,15 @@
 import * as T from 'three'
-export async function preview(session,src,width,height){
+export async function preview(session,src,width,height,surfaceWidth=width*.003,surfaceHeight=height*.003){
   const renderer=new T.WebGLRenderer({alpha:true,antialias:true})
   const scene=new T.Scene(),camera=new T.PerspectiveCamera()
   let source,ended=false
   const map=new T.TextureLoader().load(src,()=>{if(ended)map.dispose()},undefined,()=>session.end().catch(()=>{}))
-  map.colorSpace=T.SRGBColorSpace;map.wrapS=map.wrapT=T.RepeatWrapping;map.repeat.set(3,3)
-  const tile=new T.Mesh(new T.PlaneGeometry(width*.003,height*.003).rotateX(-Math.PI/2),new T.MeshBasicMaterial({map,side:T.DoubleSide}))
+  map.colorSpace=T.SRGBColorSpace;map.wrapS=map.wrapT=T.RepeatWrapping;map.repeat.set(surfaceWidth/(width*.001),surfaceHeight/(height*.001))
+  const tile=new T.Mesh(new T.PlaneGeometry(surfaceWidth,surfaceHeight).rotateX(-Math.PI/2),new T.MeshBasicMaterial({map,side:T.DoubleSide}))
   const cursor=new T.Mesh(new T.RingGeometry(.04,.055,32).rotateX(-Math.PI/2),new T.MeshBasicMaterial({color:0x20ffaa,side:T.DoubleSide,depthTest:false}))
   for(const o of [tile,cursor]){o.matrixAutoUpdate=false;o.visible=false;scene.add(o)}
   cursor.renderOrder=2
-  const place=()=>{if(cursor.visible){tile.matrix.copy(cursor.matrix);tile.matrixWorldNeedsUpdate=true;tile.visible=true}}
+  const place=()=>{if(cursor.visible){tile.matrix.copy(cursor.matrix).multiply(new T.Matrix4().makeTranslation(0,.008,0));tile.matrixWorldNeedsUpdate=true;tile.visible=true}}
   session.addEventListener('select',place)
   session.addEventListener('end',()=>{
     ended=true;renderer.setAnimationLoop(null);session.removeEventListener('select',place)

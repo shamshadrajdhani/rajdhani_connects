@@ -5,7 +5,7 @@ import { z } from 'zod'
 export const template=z.object({
   label:z.string().trim().min(2).max(45),kind:z.enum(['living','kitchen','bedroom','dining','bathroom','terrace']),
   width:z.number().min(8).max(40),depth:z.number().min(8).max(40),height:z.number().min(8).max(16),
-  shape:z.enum(['L','rectangle']).default('rectangle'),steps:z.boolean().default(false),
+  level:z.number().int().min(0).max(2).optional(),planX:z.number().min(0).max(200).optional(),planZ:z.number().min(0).max(200).optional(),furnX:z.number().min(-3).max(3).optional(),furnZ:z.number().min(-3).max(3).optional(),furnAngle:z.number().min(-180).max(180).optional(),shape:z.enum(['L','rectangle']).default('rectangle'),steps:z.boolean().default(false),
   window:z.number().min(1).max(7).optional(),door:z.number().min(2).max(4).optional(),
   windowPos:z.number().min(0).max(1).optional(),doorPos:z.number().min(0).max(1).optional()
 })

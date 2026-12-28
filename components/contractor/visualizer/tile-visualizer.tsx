@@ -114,6 +114,32 @@ export function TileVisualizer({ products }: { products: Product[] }) {
   const [photoError, setPhotoError] = useState('')
   const [added, setAdded] = useState(false)
   const [tool,setTool]=useState('Corners'),[split,setSplit]=useState(0),[tolerance,setTolerance]=useState(40),[brush,setBrush]=useState(24)
+  const workerRef=useRef<Worker|null>(null)
+  const [smartBusy,setSmartBusy]=useState(false)
+  useEffect(()=>()=>workerRef.current?.terminate(),[])
+  async function smart(photo:HTMLCanvasElement,p:Pt,area:Area){
+    if(smartBusy)return
+    setSmartBusy(true)
+    try{
+      const worker=workerRef.current??(workerRef.current=new Worker('/studio/surface-worker.mjs',{type:'module'}))
+      const c=document.createElement('canvas'),scale=Math.min(1,1024/Math.max(photo.width,photo.height))
+      c.width=Math.round(photo.width*scale);c.height=Math.round(photo.height*scale)
+      const ctx=c.getContext('2d')!;ctx.drawImage(photo,0,0,c.width,c.height)
+      const rgba=ctx.getImageData(0,0,c.width,c.height).data
+      const res=await new Promise<{alpha:Uint8ClampedArray;width:number;height:number}>((resolve,reject)=>{
+        const timer=setTimeout(()=>{worker.terminate();workerRef.current=null;reject(Error('timeout'))},180000)
+        worker.onmessage=({data})=>{if(data.status){setPhotoNotice(data.status);return}clearTimeout(timer);data.error?reject(Error(data.error)):resolve(data)}
+        worker.onerror=()=>{clearTimeout(timer);worker.terminate();workerRef.current=null;reject(Error('worker'))}
+        worker.postMessage({id:1,rgba,width:c.width,height:c.height,x:p.x*c.width/photo.width,y:p.y*c.height/photo.height},[rgba.buffer])
+      })
+      if(photoRef.current!==photo)return
+      ctx.putImageData(new ImageData(res.alpha,res.width,res.height),0,0)
+      const mask=document.createElement('canvas');mask.width=photo.width;mask.height=photo.height;mask.getContext('2d')!.drawImage(c,0,0,mask.width,mask.height)
+      const points=area.points.length===4?area.points:[{x:0,y:0},{x:photo.width,y:0},{x:photo.width,y:photo.height},{x:0,y:photo.height}]
+      setAreas(old=>old.map(a=>a.id===area.id?{...a,mask,points}:a));setTool('Corners');setPhotoNotice('Smart mask ready. Adjust corners or use Protect/Restore.')
+    }catch{setPhotoNotice('Smart selection unavailable. Use colour selection or manual corners.')}
+    finally{setSmartBusy(false)}
+  }
   const stroke=useRef<{id:number;point:Pt;mask:HTMLCanvasElement}|null>(null)
   const layer=useRef<HTMLCanvasElement|null>(null)
   const active = areas.find((a) => a.id === activeId) ?? null
@@ -380,6 +406,7 @@ export function TileVisualizer({ products }: { products: Product[] }) {
     if(tool!=='Corners'&&active){
       const photo=photoRef.current,w=photo.width,h=photo.height
       const p=toPhoto(e.clientX,e.clientY)
+      if(tool==='Smart'){void smart(photo,p,active);return}
       if(placing&&tool!=='Auto'){setTool('Corners');return}
       const mask=active.mask??document.createElement('canvas')
       if(!active.mask){mask.width=w;mask.height=h;mask.getContext('2d')!.fillRect(0,0,w,h)}
@@ -597,9 +624,9 @@ export function TileVisualizer({ products }: { products: Product[] }) {
             <p className="mt-2 text-[11px] text-ink-muted">Local edge detection works best on a clear single plane. Manual corners are always available.</p>
             {photoNotice && <p role="status" className="mt-2 text-xs text-ink">{photoNotice}</p>}
             {active&&<div className="mt-3 flex flex-wrap gap-2 text-xs">
-            {['Corners','Auto','Protect','Restore'].map(t=><button key={t} disabled={placing&&['Protect','Restore'].includes(t)} className={'rounded-lg border p-2 '+(tool===t?'bg-brand-strong text-white':'')} onClick={()=>setTool(t)}>{t}</button>)}
+            {['Corners','Smart','Auto','Protect','Restore'].map(t=><button key={t} disabled={smartBusy||(placing&&['Protect','Restore'].includes(t))} className={'rounded-lg border p-2 '+(tool===t?'bg-brand-strong text-white':'')} onClick={()=>setTool(t)}>{t}</button>)}
             <button onClick={()=>{update({mask:undefined});setTool('Corners')}}>Clear mask</button>
-            {tool==='Auto'&&<label>Tap the surface. Colour tolerance {tolerance}<input type="range" min="5" max="110" value={tolerance} onChange={e=>setTolerance(+e.target.value)}/></label>}
+            {tool==='Smart'&&<p className="w-full">Tap a surface. First use downloads free model files; your photo is processed on-device. {smartBusy?'Working…':''}</p>}{tool==='Auto'&&<label>Tap the surface. Colour tolerance {tolerance}<input type="range" min="5" max="110" value={tolerance} onChange={e=>setTolerance(+e.target.value)}/></label>}
             {['Protect','Restore'].includes(tool)&&<label>Brush size <input type="range" min="2" max="90" value={brush} onChange={e=>setBrush(+e.target.value)}/></label>}
             <label className="flex w-full items-center gap-2">After<input className="flex-1" type="range" value={split} onChange={e=>setSplit(+e.target.value)}/>Before</label></div>}
           </div>

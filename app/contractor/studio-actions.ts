@@ -7,7 +7,7 @@ import { isUploadedFile,saveImageUpload } from '@/lib/server/media'
 import { revalidatePath } from 'next/cache'
 import { writeAudit } from '@/lib/server/audit'
 const id=z.coerce.number().int().positive()
-const room=z.enum(['living','kitchen','dining','bedroom','bathroom','terrace'])
+const room=z.string().regex(/^(living|kitchen|dining|bedroom|bathroom|terrace|room-[a-z0-9]{1,12})$/)
 const color=z.string().regex(/^#[a-f0-9]{6}$/i)
 const product=z.string().regex(/^\d{0,18}$/)
 const design=z.object({room,dimensions:template,finishes:z.partialRecord(z.enum(['front','back','floor','right','left','ceiling']),z.object({

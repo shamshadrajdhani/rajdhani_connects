@@ -3,6 +3,7 @@ name: Visualizer checks
 on:
   push:
     branches: ['codex/3d-room-visualizer']
+  workflow_dispatch:
   pull_request:
     paths:
       - 'components/contractor/visualizer/**'
@@ -40,6 +41,7 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/visualizer-browser" --no-save --ignore-scripts playwright-core@1.56.1
           export PW_CORE_DIR="$RUNNER_TEMP/visualizer-browser/node_modules/playwright-core"
           export CHROME_PATH="$(command -v google-chrome || command -v chromium)"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then export STUDIO_TEST_MODEL=1; fi
           node tests/visualizer-browser.mjs
       - uses: actions/upload-artifact@v4
         if: always()
