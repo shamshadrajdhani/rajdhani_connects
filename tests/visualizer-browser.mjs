@@ -74,6 +74,13 @@ try{
     }
   })
   await page.screenshot({path:'visualizer-test-output/night.png'})
+  await page.setViewportSize({width:390,height:844})
+  await page.evaluate(()=>{
+    const el=document.getElementById('viewport');el.style.width='390px';el.style.height='300px'
+    window.fixture.engine.style('balanced',false)
+  })
+  await page.waitForTimeout(350)
+  assert.ok(await page.evaluate(()=>window.fixture.engine.snapshot().length>5000),'mobile renderer resized')
   const errors=await page.evaluate(()=>window.fixture.errors);
   assert.deepEqual(errors,[],'renderer reported texture/context errors');assert.deepEqual(pageErrors,[],'browser runtime errors');
   await page.evaluate(()=>window.fixture.engine.dispose());

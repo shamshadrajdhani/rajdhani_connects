@@ -34,7 +34,7 @@ export async function StudioPanel({products}:{products:ProductRow[]}){
           <label>Thickness mm <input name="thickness" type="number" step=".1" min="0" max="100" required defaultValue={v?.thickness??9}/></label>
           <label>Finish <select name="finish" defaultValue={v?.finish}>{['Matte','Gloss','Rustic','Satin'].map(x=><option key={x}>{x}</option>)}</select></label>
           <label>Suitable for <select name="use" defaultValue={v?.use}>{['All','Wall','Floor','Outdoor'].map(x=><option key={x}>{x}</option>)}</select></label>
-          <label>Additional faces ({v?.faces.length??0}/4) <input type="file" name="faces" multiple accept="image/*"/></label>
+          <label>Add one face per save ({v?.faces.length??0}/4, max 4 MB) <input type="file" name="faces" accept="image/jpeg,image/png,image/webp,image/gif"/></label>
           <label><input type="checkbox" name="clear"/> Clear existing extra faces</label><button>Save specifications</button>
         </form></details>
     })}

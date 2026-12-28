@@ -11,7 +11,7 @@ const room=z.enum(['living','kitchen','dining','bedroom','bathroom','terrace'])
 const color=z.string().regex(/^#[a-f0-9]{6}$/i)
 const product=z.string().regex(/^\d{0,18}$/)
 const design=z.object({room,dimensions:template,finishes:z.partialRecord(z.enum(['front','back','floor','right','left','ceiling']),z.object({
-  mode:z.enum(['paint','tile']),color,grout:color,productId:product,accent:product.optional(),
+  mode:z.enum(['paint','tile']),color,grout:color,productId:product,accent:product.optional(),face:z.string().regex(/^\/api\/media\/[a-f0-9]{32}$/).optional(),
   zone:z.enum(['full','half','skirting','band','border']).optional(),
   layout:z.enum(['straight','diagonal','staggered','herringbone','checker','bookmatch','basket','chevron']),
   rotation:z.number().min(0).max(270),gloss:z.number().min(0).max(1),groutMm:z.number().min(0).max(10)

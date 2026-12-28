@@ -214,7 +214,7 @@ export function createRoomEngine(host,callbacks){
   let materialLibrary;scene.add(root);
   const outline = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({color:'#3b806c',transparent:true,opacity:.85,depthTest:true}));outline.visible=false;scene.add(outline);
   const images=new Map()
-  let quality='balanced',night=false,recording=false,level=.6
+  let night=false,recording=false,level=.6
   const lampLights=[]
   const chairAsset=new GLTFLoader().loadAsync('/studio/chair.glb').then(v=>v.scene).catch(()=>null)
   function lighting(){
@@ -234,7 +234,7 @@ export function createRoomEngine(host,callbacks){
   }
   const ray=new THREE.Raycaster(), pointer=new THREE.Vector2();
   let down=null,dirty=true;
-  function render(){if(dead)return;const changed=controls.update();if(dirty||changed){updateCutaway();renderer.render(scene,camera);dirty=false;}frame=requestAnimationFrame(render);}
+  function render(){if(dead)return;const changed=!recording&&controls.update();if(dirty||changed){updateCutaway();renderer.render(scene,camera);dirty=false;}frame=requestAnimationFrame(render);}
   function resize(){const w=host.clientWidth,h=host.clientHeight;if(w<1||h<1)return;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();dirty=true;}
   const resizeObserver=new ResizeObserver(resize);resizeObserver.observe(host);
   function surface(g,r,id,w,h,d,x,y,z){
@@ -278,7 +278,7 @@ export function createRoomEngine(host,callbacks){
       light.position.set(0,h-.29,0);g.add(light);lampLights.push(light)
       for(const x of [-.3,.3])for(const z of [-.28,.28])cylinder(decor,materialLibrary.light,.07,.07,.022,x*w,h-.025,z*d)
       const f=furniture(g,materialLibrary,r,w,d);
-      if(['living','bedroom'].includes(r.kind)&&w>3.4&&d>3.1)chairAsset.then(model=>{
+      if(['living','bedroom'].includes(r.kind)&&!r.steps&&w>3.4&&d>3.1)chairAsset.then(model=>{
         if(!model||dead||token!==sceneToken)return
         const chair=model.clone(true);chair.position.set(-w/2+.58,0,d/2-.67);chair.rotation.y=2.55
         chair.traverse(o=>{if(o.isMesh){o.castShadow=o.receiveShadow=true;o.geometry=o.geometry.clone();o.material=o.material.clone()}})
@@ -332,12 +332,13 @@ export function createRoomEngine(host,callbacks){
       else ceiling.visible=roof&&(house||interior);
       f.visible=furnitureVisible;bk.visible=wall.back.visible&&r.kind!=='terrace';door.visible=wall.right.visible&&r.kind!=='terrace';for(const side of [wall.front,wall.right])if(side.userData.returnMesh)side.userData.returnMesh.visible=side.visible;
     }
-    const entry=surfaces.get(selected+':'+activeSurface);outline.visible=!!entry&&entry.mesh.visible&&entry.mesh.parent.visible&&!before&&!house;
-    if(outline.visible){entry.mesh.updateWorldMatrix(true,false);outline.position.setFromMatrixPosition(entry.mesh.matrixWorld);outline.quaternion.setFromRotationMatrix(entry.mesh.matrixWorld);}
+    const entry=surfaces.get(selected+':'+activeSurface);outline.visible=!recording&&!!entry&&entry.mesh.visible&&entry.mesh.parent.visible&&!before&&!house;
+    if(outline.visible){entry.mesh.updateWorldMatrix(true,false);outline.position.setFromMatrixPosition(entry.mesh.matrixWorld);entry.mesh.matrixWorld.decompose(outline.position,outline.quaternion,outline.scale);}
   }
   function setView(roomId,whole=false,mode='orbit'){
     currentRoom=roomId;house=whole;view=mode;interior=!whole&&mode==='interior';
     const o=roomObjects.get(roomId);if(!o)return;
+    controls.maxPolarAngle=interior?Math.PI*.86:Math.PI/2-.025
     if(whole){
       const minX=Math.min(...allRooms.map(r=>r.x-r.width*FT/2)),maxX=Math.max(...allRooms.map(r=>r.x+r.width*FT/2));
       const minZ=Math.min(...allRooms.map(r=>r.z-r.depth*FT/2)),maxZ=Math.max(...allRooms.map(r=>r.z+r.depth*FT/2));
@@ -407,7 +408,7 @@ export function createRoomEngine(host,callbacks){
     setRoof(value){roof=value;dirty=true;},
     setLighting(value){level=value;lighting()},
     style(mode,dark){
-      quality=mode;night=dark
+      night=dark
       renderer.setPixelRatio(mode==='lite'?.8:mode==='ultra'?Math.min(3,3840/Math.max(1,host.clientWidth)):Math.min(devicePixelRatio||1,1.65))
       renderer.shadowMap.enabled=mode!=='lite';lighting();resize()
     },

@@ -380,6 +380,7 @@ export function TileVisualizer({ products }: { products: Product[] }) {
     if(tool!=='Corners'&&active){
       const photo=photoRef.current,w=photo.width,h=photo.height
       const p=toPhoto(e.clientX,e.clientY)
+      if(placing&&tool!=='Auto'){setTool('Corners');return}
       const mask=active.mask??document.createElement('canvas')
       if(!active.mask){mask.width=w;mask.height=h;mask.getContext('2d')!.fillRect(0,0,w,h)}
       if(tool==='Auto'){
@@ -502,7 +503,8 @@ export function TileVisualizer({ products }: { products: Product[] }) {
       setPhotoNotice('No clear boundary found. Tap four corners manually for an accurate preview.')
       return
     }
-    if (active) update({ points })
+    setTool('Corners');setSplit(0)
+    if (active) update({ points,mask:undefined })
     else {
       const area = { ...newArea(), points }
       setAreas(all => [...all, area])
@@ -513,6 +515,7 @@ export function TileVisualizer({ products }: { products: Product[] }) {
   }
 
   function addArea() {
+    setTool('Corners');setSplit(0)
     const area = newArea(active?.productId)
     setAreas((all) => [...all, area])
     setActiveId(area.id)

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Product } from '@/lib/types'
 import { useContractor } from '@/components/contractor/contractor-store'
 import { useCart } from '@/components/contractor/cart/cart-store'
-import { ROOMS, SURFACES, finishFor, estimateTiles, surfaceSize, type Surface, type Room, type Finish, type Designs } from './data.mjs'
+import { ROOMS, SURFACES, finishFor, surfaceSize, type Surface, type Room, type Finish, type Designs } from './data.mjs'
 import type { RoomEngine } from './room-engine.mjs'
 import { shapeArea, openings, estimate, layoutPlan } from './plan.mjs'
 import { shareRoom } from '@/app/contractor/studio-actions'
@@ -51,6 +51,7 @@ function NumberInput({label,value,min,max,onChange,step=1}:{label:string;value:n
 }
 
 export function RoomStudio({products,templates,saved}:{products:Product[];templates:Room[];saved:{room:string;dimensions:Room;finishes:Designs[string]}[]}){
+  const [compact,setCompact]=useState(false)
   const [night,setNight]=useState(false),[quality,setQuality]=useState('balanced'),[filming,setFilming]=useState(false)
   const [plans,setPlans]=useState(saved),[busy,setBusy]=useState(false)
   const [rates,setRates]=useState([0,4,.3,0,0,0])
@@ -165,6 +166,11 @@ export function RoomStudio({products,templates,saved}:{products:Product[];templa
   function printQuote(){const w=window.open('','_blank');if(!w){setError('Allow pop-ups to print.');return}
     const p=w.document.createElement('div');p.style.cssText='white-space:pre-line;font:16px/2 sans-serif;margin:32px';p.textContent=quote;w.document.body.append(p);w.document.title='Rajdhani estimate';w.print()}
   const [sw,sh]=surfaceSize(room,surface)
+  const accent=products.find(x=>x.id===finish.accent)
+  const edge=.06*Math.min(sw,sh)
+  const zoneShare=finish.zone==='half'?.5:finish.zone==='band'?.36:finish.zone==='skirting'?.4/sh:finish.zone==='border'?1-(sw-2*edge)*(sh-2*edge)/(sw*sh):0
+  const portion=(1-zoneShare)*(finish.layout==='checker'?.5:1)
+  const splitItems=[{product:selected,part:area*portion},{product:accent,part:area*(1-portion)}]
   const ratio=selected?.tileSizeMm?Math.max(selected.tileSizeMm.width,selected.tileSizeMm.height)/Math.min(selected.tileSizeMm.width,selected.tileSizeMm.height):0
   const herringboneAllowed=ratio>=1.98&&ratio<=4.02&&Math.abs(ratio-Math.round(ratio))<.02
   const cartUnit=(selected?.unit??'').toLowerCase()
@@ -182,12 +188,14 @@ export function RoomStudio({products,templates,saved}:{products:Product[];templa
       </div>
     </section>
     <div className="grid min-w-0 gap-3 xl:grid-cols-[minmax(0,1.55fr)_minmax(300px,1fr)] xl:items-start">
-      <section className={fullscreen?'fixed inset-0 z-[100] flex flex-col gap-2 bg-[#161d22] p-2':'xl:sticky xl:top-16 min-w-0 overflow-hidden rounded-2xl border border-border bg-white shadow-sm'}>
-        <div className={fullscreen?'relative min-h-0 flex-1 overflow-hidden rounded-xl':'relative aspect-[4/3] min-h-[280px] max-h-[64vh] w-full overflow-hidden bg-[#e4e5e2] sm:aspect-[16/10]'}>
+      <section className={fullscreen?'fixed inset-0 z-[100] flex flex-col gap-2 bg-[#161d22] p-2':(compact?'sticky top-0 z-20 ':'')+'xl:sticky xl:top-16 min-w-0 overflow-hidden rounded-2xl border border-border bg-white shadow-sm'}>
+        <div className={fullscreen?'relative min-h-0 flex-1 overflow-hidden rounded-xl':compact?'relative h-[30svh] w-full overflow-hidden':'relative aspect-[4/3] min-h-[280px] max-h-[64vh] w-full overflow-hidden bg-[#e4e5e2] sm:aspect-[16/10]'}>
           <div ref={host} className="absolute inset-0"/>
           {!ready&&<div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[#e4e5e2] p-5 text-center text-sm text-[#253331]"><p>{error||'Preparing your 3D room…'}</p>{error&&<button className={button} onClick={()=>setForce(x=>x+1)}>Retry 3D</button>}</div>}
           {ready&&<><div className="pointer-events-none absolute top-3 left-3 rounded-xl bg-white/90 px-3 py-2 shadow-sm"><p className="text-xs font-bold text-ink">{house?'Whole house':room.label}</p><p className="text-[11px] text-ink-muted">{before?'Original finish':SURFACES.find(x=>x.id===surface)?.label+' · '+sw+' × '+sh+' ft'}</p></div><div className="absolute right-2 bottom-2 flex gap-1"><button aria-label="Zoom out" className="rounded-lg bg-white/95 px-3 py-2 font-bold text-ink shadow" onClick={()=>engine.current?.zoom(1.18)}>−</button><button aria-label="Zoom in" className="rounded-lg bg-white/95 px-3 py-2 font-bold text-ink shadow" onClick={()=>engine.current?.zoom(.85)}>+</button><button className="rounded-lg bg-white/95 px-3 py-2 text-xs font-bold text-ink shadow" onClick={()=>setFullscreen(v=>!v)}>{fullscreen?'Exit':'Full screen'}</button></div></>}
         </div>
+        {!fullscreen&&<button className="w-full bg-slate-900 py-2 text-xs font-semibold text-white xl:hidden" onClick={()=>setCompact(!compact)}>{compact?'Expand preview & controls':'Pin preview while choosing tiles'}</button>}
+        <div className={compact&&!fullscreen?'hidden xl:block':''}>
         <div className={'flex flex-wrap items-center gap-2 p-2 '+(fullscreen?'text-white':'')}>
           <button className={view==='orbit'?primary:button} disabled={house||!ready} onClick={()=>{setView('orbit');setRoof(false)}}>3D orbit</button>
           <button className={view==='interior'?primary:button} disabled={house||!ready} onClick={()=>{setView('interior');setRoof(false)}}>Inside room</button>
@@ -201,6 +209,7 @@ export function RoomStudio({products,templates,saved}:{products:Product[];templa
         </div>
         {!house&&view==='interior'&&ready&&<div className="flex flex-wrap items-center justify-center gap-1.5 px-3 pb-2" aria-label="Walkthrough controls"><button className={button} onClick={()=>engine.current?.move(0,-1)}>← Left</button><button className={button} onClick={()=>engine.current?.move(1,0)}>↑ Forward</button><button className={button} onClick={()=>engine.current?.move(-1,0)}>↓ Back</button><button className={button} onClick={()=>engine.current?.move(0,1)}>Right →</button></div>}
         <div className={'flex flex-wrap gap-2 px-3 pb-3 '+(fullscreen?'text-white':'text-ink-muted')}><p className="text-xs">Drag to rotate · pinch or use +/− to zoom · tap a wall or floor</p><label className="flex flex-1 items-center gap-2 text-xs">Lighting<input aria-label="Room lighting" type="range" min={0} max={1} step={.05} value={lighting} onChange={e=>setLighting(Number(e.target.value))} className="min-w-[70px] flex-1 accent-brand"/></label></div>
+        </div>
       </section>
       <div className="flex min-w-0 flex-col gap-3">
         <section className={panel}>
@@ -253,7 +262,14 @@ export function RoomStudio({products,templates,saved}:{products:Product[];templa
             <NumberInput label="Openings / deductions (sq ft)" value={deduction} min={0} max={sw*sh} step={.5} onChange={setDeduction}/><NumberInput label="Price per box (₹, optional)" value={price} min={0} max={100000} onChange={setPrice}/>
 {['Labour ₹/sq ft','Adhesive kg/m²','Grout kg/m²','Transport ₹','₹ per 20 kg bag','Grout ₹/kg'].map((label,i)=><NumberInput key={label} label={label} min={0} max={100000} step={.1} value={rates[i]} onChange={v=>setRates(old=>old.map((n,j)=>j===i?v:n))}/>)}
 </div>{openings(room,surface)>0&&<button className={button} onClick={()=>setDeduction(openings(room,surface))}>Deduct opening ({openings(room,surface).toFixed(2)} sq ft)</button>}
-{mixed?<p className="text-xs p-2">Mixed surfaces require separate measurements for each material. Switch to a single tile for ordering.</p>:<>
+{mixed?<div className="mt-3 rounded-xl bg-app-bg p-3 text-xs">
+  <strong>Approximate material split</strong>
+  {splitItems.map(({product,part},index)=>{
+    const size=product?.tileSizeMm
+    const qty=product&&size&&estimate(part,size.width,size.height,index===0?pack:product.studio?.pack??4,waste,0,0,0,0,0,0,0)
+    return <p key={index} className="my-2">{product?.name??(index?'Accent paint':'Primary tile')} · {part.toFixed(1)} sq ft {qty&&' · '+qty.tiles+' tiles / '+qty.boxes+' boxes'}</p>
+  })}
+  Assumes proportional openings and full repeats. Confirm cuts and pack sizes separately before ordering.</div>:<>
           {info&&<div className="mt-3 rounded-xl bg-brand-strong p-3 text-white"><div className="grid grid-cols-3 gap-2 text-center"><div><p className="text-xl font-bold">{info.area.toFixed(1)}</p><p className="text-[11px]">sq ft net</p></div><div><p className="text-xl font-bold">{info.tiles}</p><p className="text-[11px]">tiles</p></div><div><p className="text-xl font-bold">{info.boxes}</p><p className="text-[11px]">boxes</p></div></div>{info.total>0&&<p className="mt-2 border-t border-white/20 pt-2 text-center text-sm font-semibold">Estimated ₹{info.total.toLocaleString('en-IN')}</p>}</div>}
 {info&&<><p className="my-2 text-xs">{info.bags} adhesive bags (20 kg) · {info.kg} kg grout · Zero rates excluded</p>
 <button className={button} onClick={printQuote}>Print / Save PDF</button> <a className={button} target="_blank" rel="noopener noreferrer" href={'https://wa.me/?text='+encodeURIComponent(quote)}>WhatsApp</a></>}

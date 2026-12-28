@@ -4,6 +4,7 @@ export function shapeArea(room,side){
   return (['left','right'].includes(side)?d:w)*h
 }
 export function openings(room,side){
+  if(room.kind==='terrace')return 0
   if(side==='right')return (room.door??2.6)*6.8
   if(side==='back')return (room.window??4)*3.4
   return 0

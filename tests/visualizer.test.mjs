@@ -31,6 +31,7 @@ import {isolate} from '../components/contractor/visualizer/mask.mjs'
 test('L area, placement, openings and installed cost',()=>{
   assert.equal(shapeArea({...ROOMS[0],shape:'L',width:10,depth:10},'floor'),84)
   assert.equal(openings({...ROOMS[0],door:3},'right').toFixed(1),'20.4')
+  assert.equal(openings(ROOMS[5],'back'),0)
   const rooms=layoutPlan(ROOMS)
   assert.ok(rooms[3].z>rooms[0].z)
   const v=estimate(100,600,600,4,10,500,10,4,.3,200,300,100)
