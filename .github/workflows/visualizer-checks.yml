@@ -92,6 +92,7 @@ jobs:
           DB_NAME: visualizer_acceptance
           DB_USERNAME: visualizer_ci
           DB_PASSWORD: ci_fixture_only
+          DB_SSL: "true"
         run: |
           npm install --prefix "$RUNNER_TEMP/visualizer-browser" --no-save --ignore-scripts playwright-core@1.56.1
           export PW_CORE_DIR="$RUNNER_TEMP/visualizer-browser/node_modules/playwright-core"

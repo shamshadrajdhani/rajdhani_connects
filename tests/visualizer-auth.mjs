@@ -9,7 +9,7 @@ import path from 'node:path'
 import {pathToFileURL} from 'node:url'
 assert.equal(process.env.DB_NAME,'visualizer_acceptance')
 assert.equal(process.env.DB_HOST,'127.0.0.1')
-const db=await mysql.createConnection({host:process.env.DB_HOST,port:Number(process.env.DB_PORT||3306),user:process.env.DB_USERNAME,password:process.env.DB_PASSWORD,database:process.env.DB_NAME,multipleStatements:true})
+const db=await mysql.createConnection({host:process.env.DB_HOST,port:Number(process.env.DB_PORT||3306),user:process.env.DB_USERNAME,password:process.env.DB_PASSWORD,database:process.env.DB_NAME,multipleStatements:true,ssl:{rejectUnauthorized:false}})
 const pw='Ci!'+randomBytes(16).toString('hex')
 const hash=await bcrypt.hash(pw,8)
 await db.query(await readFile('database/schema.sql','utf8'))
