@@ -43,6 +43,7 @@ try{
   const page=await browser.newPage({viewport:{width:960,height:650}});
   const pageErrors=[];
   page.on('pageerror',e=>pageErrors.push(String(e)));
+  page.on('console',m=>{if(m.type()==='warning'&&m.text().includes('Local segmentation failed'))console.warn(m.text())});
   await page.goto('http://127.0.0.1:'+server.address().port,{waitUntil:'networkidle'});
   await page.waitForFunction(()=>window.ready===true,{},{timeout:20000});
   const base=await page.evaluate(()=>window.fixture.engine.snapshot());
@@ -94,11 +95,11 @@ try{
   if(process.env.STUDIO_TEST_MODEL==='1'){
     const result=await page.evaluate(async()=>{
       const worker=new Worker('/studio/surface-worker.mjs',{type:'module'})
-      const run=async(rgba,width,height,x,y,id)=>new Promise((resolve,reject)=>{
+      const run=async(rgba,width,height,x,y,id,target)=>new Promise((resolve,reject)=>{
         const timeout=setTimeout(()=>reject(Error('Local model test timed out')),180000)
-        worker.onmessage=({data})=>{if(data.status){console.log(data.status);return}clearTimeout(timeout);data.error?reject(Error(data.error)):resolve({alpha:data.alpha,length:data.alpha.length})}
+        worker.onmessage=({data})=>{if(data.status){console.log(data.status);return}clearTimeout(timeout);data.error?reject(Error(data.error)):resolve({alpha:data.alpha,length:data.alpha.length,semantic:data.semantic})}
         worker.onerror=e=>{clearTimeout(timeout);reject(Error(e.message))}
-        worker.postMessage({id,width,height,rgba,x,y},[rgba.buffer])
+        worker.postMessage({id,width,height,rgba,x,y,target},[rgba.buffer])
       })
       try{
         const tests=[]
@@ -118,14 +119,29 @@ try{
           const rgba=ctx.getImageData(0,0,c.width,c.height).data,prior=detectSurface(rgba,c.width,c.height,'floor')
           const {alpha,length}=await run(rgba,c.width,c.height,(prior?.seed.x??.5)*c.width,(prior?.seed.y??.80)*c.height,10+i)
           tests.push({type:'real-photo',id:i,length,selected:alpha.filter((v,j)=>j%4===3&&v===255).length,automaticPrior:!!prior})
+          for(const target of ['floor','wall','ceiling']){
+            const pixels=ctx.getImageData(0,0,c.width,c.height).data
+            try{
+              const semantic=await run(pixels,c.width,c.height,0,0,30+i*3,target)
+              const selected=semantic.alpha.filter((v,j)=>j%4===3&&v===255).length
+              const overlay=document.createElement('canvas');overlay.width=c.width;overlay.height=c.height
+              const oc=overlay.getContext('2d');oc.drawImage(c,0,0);const image=oc.getImageData(0,0,c.width,c.height)
+              for(let j=0;j<semantic.alpha.length;j+=4)if(semantic.alpha[j+3]){image.data[j]=Math.round(image.data[j]*.45+20);image.data[j+1]=Math.round(image.data[j+1]*.45+135);image.data[j+2]=Math.round(image.data[j+2]*.45+50)}
+              oc.putImageData(image,0,0)
+              tests.push({type:'semantic-photo',id:i,target,length:semantic.length,selected,semantic:semantic.semantic,preview:overlay.toDataURL('image/png')})
+            }catch(e){tests.push({type:'semantic-photo',id:i,target,selected:0,error:String(e)})}
+          }
         }
         return tests
       }finally{worker.terminate()}
     })
-    for(const row of result){assert.ok(row.selected>0,'mask returned nonempty pixels');if(row.type==='synthetic')assert.ok(row.iou>.25,'synthetic mask IoU '+row.iou)}
-    await mkdir('visualizer-test-output',{recursive:true});await (await import('node:fs/promises')).writeFile('visualizer-test-output/model-report.json',JSON.stringify(result,null,2))
+    for(const row of result){if(row.type==='semantic-photo')continue;assert.ok(row.selected>0,'mask returned nonempty pixels');if(row.type==='synthetic')assert.ok(row.iou>.25,'synthetic mask IoU '+row.iou)}
+    await mkdir('visualizer-test-output',{recursive:true});const {writeFile}=await import('node:fs/promises')
+    for(const row of result)if(row.preview){await writeFile('visualizer-test-output/room-'+row.id+'-'+row.target+'.png',Buffer.from(row.preview.split(',')[1],'base64'));delete row.preview}
+    await writeFile('visualizer-test-output/model-report.json',JSON.stringify(result,null,2))
     console.log('Model metrics',JSON.stringify(result))
     console.log('SlimSAM browser inference passed')
+    assert.ok(result.some(row=>row.type==='semantic-photo'&&row.target==='floor'&&row.semantic&&row.selected>0),'Semantic classifier must detect at least one floor in a real photo')
   }
   const errors=await page.evaluate(()=>window.fixture.errors);
   assert.deepEqual(errors,[],'renderer reported texture/context errors');assert.deepEqual(pageErrors,[],'browser runtime errors');
