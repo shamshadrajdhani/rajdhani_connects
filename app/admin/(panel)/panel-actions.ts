@@ -192,7 +192,13 @@ export async function contractorPhotoAction(_: AdminActionState, fd: FormData): 
   if (!id || !admin) return { error: id ? NOT_YOURS : 'Contractor not found.' }
   if (fd.get('remove') === '1') return done(await setContractorPhoto({ type: 'admin', id: admin.adminId }, id, null), 'Photo removed.')
   const upload = await uploadImage(fd, 'photoFile', admin.adminId)
-  if (!upload) return { error: 'Choose an image to upload.' }
+  if (!upload) {
+    // The upload field clears its saved-URL input when the admin presses Remove.
+    if (fd.has('photoUrl') && String(fd.get('photoUrl')).trim() === '') {
+      return done(await setContractorPhoto({ type: 'admin', id: admin.adminId }, id, null), 'Photo removed.')
+    }
+    return { error: 'Choose an image to upload.' }
+  }
   if ('error' in upload) return { error: upload.error }
   return done(await setContractorPhoto({ type: 'admin', id: admin.adminId }, id, upload.url), 'Photo updated.')
 }
