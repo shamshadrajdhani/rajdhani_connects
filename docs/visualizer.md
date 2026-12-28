@@ -4,8 +4,8 @@ The Visualizer now has a browser-rendered Three.js 3D Room Studio and the existi
 
 ## Room Studio
 - Six original procedural furnished room templates with an assembled cutaway house; dimensions are editable and the house layout responds to them. This is a demonstration house, not an architectural CAD plan.
-- Individual selectable wall/floor/ceiling finishes; real product texture repetition at catalogued millimetre scale, straight/staggered/diagonal layout, rotation, grout and roughness.
-- Paint, per-room finish storage scoped to contractor id, whole-house overview, orbit/interior camera, furniture/roof visibility, lighting, image export and share where supported.
+- Individual selectable wall/floor/ceiling finishes; real product texture repetition at catalogued millimetre scale, straight/staggered/diagonal and ratio-compatible herringbone layout, rotation, grout and roughness.
+- Paint, per-room finish storage scoped to contractor id, whole-house overview, orbit/interior camera and interior step controls, furniture/roof visibility, lighting, image export and share where supported.
 - Calculator uses entered dimensions, deduction area, tile size, waste, tiles per box and optional price per box. It estimates coverage and boxes, not installation cut layouts. Confirm actual seller pack/price/quantity; only recognised cart units receive calculated quantities.
 - My Room Photo retains the prior manual perspective warp. Local gradient-based quick suggestions may identify a visible straight boundary, but cannot reliably recognise complex rooms or mask furniture. Manual correction is available. Photo pixels remain on device.
 - Three.js is pinned, MIT-licensed. Procedural models and textures were authored for this module. Replace or supplement them with owned/licensed GLB assets and baked lighting for higher visual realism as required. No proprietary reference assets were copied.

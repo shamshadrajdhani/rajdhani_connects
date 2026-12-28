@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { FT, SURFACES, finishFor, surfaceSize } from './data.mjs';
 
 const WHITE = '#f7f2e8';
@@ -23,7 +25,7 @@ function colorTexture(color, kind) {
   const t=new THREE.CanvasTexture(c); t.colorSpace=THREE.SRGBColorSpace;return t;
 }
 function materials(){
-  return {
+  const m={
     oak:new THREE.MeshStandardMaterial({map:colorTexture(OAK,'wood'),roughness:.56}),
     walnut:new THREE.MeshStandardMaterial({map:colorTexture('#5c4434','wood'),roughness:.53}),
     cream:new THREE.MeshStandardMaterial({map:colorTexture(CREAM,'fabric'),roughness:.96}),
@@ -38,10 +40,12 @@ function materials(){
     glass:new THREE.MeshStandardMaterial({color:'#c9dbe1',roughness:.22,metalness:.05}),
     light:new THREE.MeshStandardMaterial({color:'#fff5d7',emissive:'#ffe5b8',emissiveIntensity:.75,roughness:.6}),
   };
+  for(const key of ['cream','linen','fabric'])m[key].userData.rounded=true;
+  return m;
 }
 function box(g,mat,w,h,d,x,y,z){
   if(w<=0||h<=0||d<=0)return null;
-  const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat);m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;g.add(m);return m;
+  const m=new THREE.Mesh(mat.userData.rounded?new RoundedBoxGeometry(w,h,d,2,Math.min(.07,w*.2,h*.2,d*.2)):new THREE.BoxGeometry(w,h,d),mat);m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;g.add(m);return m;
 }
 function cylinder(g,mat,r1,r2,h,x,y,z){
   const m=new THREE.Mesh(new THREE.CylinderGeometry(r1,r2,h,20),mat);m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;g.add(m);return m;
@@ -137,6 +141,28 @@ function furniture(g,m,r,w,d) {
 function texturePattern(img,finish,tw,th){
   // Two repeat cells preserve alternating rows and give the grout a physically meaningful width.
   const c=canvas(768,768), ctx=c.getContext('2d');const half=384;
+  if(finish.layout==='herringbone'){
+    const short=Math.min(tw,th),ratio=Math.max(tw,th)/short,n=Math.round(ratio);
+    if(n>=2&&n<=4&&Math.abs(ratio-n)<.02){
+      const count=2*n,step=c.width/count,gap=Math.min(step*.18,step*finish.groutMm/short);
+      const draw=(x,y,vertical)=>{
+        ctx.save();ctx.translate(x,y);
+        const w=vertical?step:step*n,h=vertical?step*n:step;
+        if((tw<th&&!vertical)||(tw>th&&vertical)){
+          ctx.translate(w/2,h/2);ctx.rotate(Math.PI/2);ctx.drawImage(img,-h/2+gap/2,-w/2+gap/2,h-gap,w-gap);
+        }else ctx.drawImage(img,gap/2,gap/2,w-gap,h-gap);
+        ctx.restore();
+      };
+      ctx.fillStyle=finish.grout;ctx.fillRect(0,0,c.width,c.height);
+      for(let y=-n;y<count+n;y++)for(let x=-n;x<count+n;x++){
+        const m=((x-y)%count+count)%count;
+        if(m===0)draw(x*step,y*step,false);
+        if(m===count-1)draw(x*step,y*step,true);
+      }
+      const tex=new THREE.CanvasTexture(c);tex.colorSpace=THREE.SRGBColorSpace;tex.wrapS=tex.wrapT=THREE.RepeatWrapping;tex.anisotropy=4;
+      tex.userData.period=[count*short,count*short];return tex;
+    }
+  }
   const gx=Math.min(half*.18,half*finish.groutMm/tw),gy=Math.min(half*.18,half*finish.groutMm/th);
   ctx.fillStyle=finish.grout;ctx.fillRect(0,0,768,768);
   for(let row=0;row<2;row++){
@@ -167,6 +193,8 @@ export function createRoomEngine(host,callbacks){
   renderer.domElement.setAttribute('aria-label','Interactive furnished 3D rooms');
   host.appendChild(renderer.domElement);
   const scene=new THREE.Scene();scene.background=new THREE.Color('#e4e5e2');
+  const pmrem=new THREE.PMREMGenerator(renderer);const envScene=new RoomEnvironment();const envTarget=pmrem.fromScene(envScene,.04);
+  scene.environment=envTarget.texture;scene.environmentIntensity=.46;envScene.dispose();pmrem.dispose();
   const camera=new THREE.PerspectiveCamera(48,1,.055,100);
   const controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=true;controls.dampingFactor=.12;controls.minDistance=.7;controls.maxDistance=35;controls.maxPolarAngle=Math.PI/2-.025;
   const ambient=new THREE.HemisphereLight('#f8f0de','#777d88',2.15);scene.add(ambient);
@@ -271,12 +299,13 @@ export function createRoomEngine(host,callbacks){
       images.get(product.texture).then(img=>{
         if(dead||version!==generation||surfaces.get(key)!==s)return;
         const tw=product.tileSizeMm?.width||600,th=product.tileSizeMm?.height||600;
-        const tex=texturePattern(img,finish,tw,th),rot=(finish.rotation+(finish.layout==='diagonal'?45:0))*Math.PI/180;
+        const tex=texturePattern(img,finish,tw,th),rot=(finish.rotation+(finish.layout==='diagonal'||finish.layout==='herringbone'?45:0))*Math.PI/180;
         // Transform UVs into world-size coordinates before rotating. Rectangular tiles keep their proportions.
-        const sx=s.size[0]*FT*1000/(2*tw),sy=s.size[1]*FT*1000/(2*th);
+        const [px,py]=tex.userData.period||[2*tw,2*th];
+        const sx=s.size[0]*FT*1000/px,sy=s.size[1]*FT*1000/py;
         const c=Math.cos(rot),q=Math.sin(rot);
         tex.matrixAutoUpdate=false;
-        tex.matrix.set(c*sx, q*s.size[1]*FT*1000/(2*tw),0,-q*s.size[0]*FT*1000/(2*th), c*sy,0,0,0,1);
+        tex.matrix.set(c*sx, q*s.size[1]*FT*1000/px,0,-q*s.size[0]*FT*1000/py, c*sy,0,0,0,1);
         mat.map=tex;mat.color.set('#ffffff');mat.needsUpdate=true;dirty=true;
       }).catch(()=>{if(!dead&&version===generation)callbacks.error('Some catalogue textures could not load. Check the product texture and image permissions.');});
     }
@@ -303,7 +332,16 @@ export function createRoomEngine(host,callbacks){
     setRoof(value){roof=value;dirty=true;},
     setLighting(value){ambient.intensity=1.05+value*1.6;sun.intensity=1.2+value*2.7;dirty=true;},
     zoom(factor){const v=camera.position.clone().sub(controls.target);const len=THREE.MathUtils.clamp(v.length()*factor,controls.minDistance,controls.maxDistance);camera.position.copy(controls.target).add(v.setLength(len));controls.update();dirty=true;},
+    move(forward,right){
+      const o=roomObjects.get(currentRoom);if(!o||!interior||house)return;
+      const direction=controls.target.clone().sub(camera.position);direction.y=0;direction.normalize();
+      const lateral=new THREE.Vector3(-direction.z,0,direction.x);
+      const next=camera.position.clone().addScaledVector(direction,forward*.36).addScaledVector(lateral,right*.36);
+      next.x=THREE.MathUtils.clamp(next.x,o.g.position.x-o.w/2+.25,o.g.position.x+o.w/2-.25);
+      next.z=THREE.MathUtils.clamp(next.z,o.g.position.z-o.d/2+.25,o.g.position.z+o.d/2-.25);
+      const delta=next.clone().sub(camera.position);camera.position.copy(next);controls.target.add(delta);controls.update();dirty=true;
+    },
     snapshot(){updateCutaway();const was=outline.visible;outline.visible=false;renderer.render(scene,camera);const result=renderer.domElement.toDataURL('image/png');outline.visible=was;dirty=true;return result;},
-    dispose(){dead=true;++version;cancelAnimationFrame(frame);resizeObserver.disconnect();controls.dispose();dispose(root);outline.geometry.dispose();outline.material.dispose();renderer.dispose();renderer.domElement.remove();images.clear();}
+    dispose(){dead=true;++version;cancelAnimationFrame(frame);resizeObserver.disconnect();controls.dispose();dispose(root);outline.geometry.dispose();outline.material.dispose();envTarget.dispose();renderer.dispose();renderer.domElement.remove();images.clear();}
   };
 }

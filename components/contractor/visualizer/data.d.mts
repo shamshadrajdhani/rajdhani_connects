@@ -1,6 +1,6 @@
 export type Surface = 'floor'|'back'|'left'|'right'|'front'|'ceiling';
 export type Room = {id:string;label:string;width:number;depth:number;height:number;kind:string;x:number;z:number};
-export type Finish = {mode:'paint'|'tile';productId:string;color:string;layout:'straight'|'staggered'|'diagonal';rotation:number;grout:string;groutMm:number;gloss:number};
+export type Finish = {mode:'paint'|'tile';productId:string;color:string;layout:'straight'|'staggered'|'diagonal'|'herringbone';rotation:number;grout:string;groutMm:number;gloss:number};
 export type Designs = Record<string, Partial<Record<Surface,Finish>>>;
 export const FT:number;
 export const ROOMS:Room[];

@@ -28,7 +28,7 @@ function validatedDesigns(input:unknown,products:Product[]):Designs{
     const p=(input as Designs)[r.id]?.[id];if(!p||typeof p!=='object')continue
     const f=finishFor(id)
     out[r.id]??={}
-    out[r.id][id]={mode:p.mode==='tile'&&products.some(x=>x.id===p.productId&&x.texture)?'tile':'paint',productId:typeof p.productId==='string'?p.productId:'',color:/^#[0-9a-f]{6}$/i.test(p.color)?p.color:f.color,layout:p.layout==='staggered'||p.layout==='diagonal'?p.layout:'straight',rotation:bounded(p.rotation,0,0,270),grout:/^#[0-9a-f]{6}$/i.test(p.grout)?p.grout:f.grout,groutMm:bounded(p.groutMm,2,0,10),gloss:bounded(p.gloss,.28,0,.95)}
+    out[r.id][id]={mode:p.mode==='tile'&&products.some(x=>x.id===p.productId&&x.texture)?'tile':'paint',productId:typeof p.productId==='string'?p.productId:'',color:/^#[0-9a-f]{6}$/i.test(p.color)?p.color:f.color,layout:p.layout==='staggered'||p.layout==='diagonal'||p.layout==='herringbone'?p.layout:'straight',rotation:bounded(p.rotation,0,0,270),grout:/^#[0-9a-f]{6}$/i.test(p.grout)?p.grout:f.grout,groutMm:bounded(p.groutMm,2,0,10),gloss:bounded(p.gloss,.28,0,.95)}
   }
   return out
 }
@@ -125,6 +125,8 @@ export function RoomStudio({products}:{products:Product[]}){
   }
   const info=estimateTiles(room,surface,widthMm,heightMm,waste,Math.max(1,Math.round(pack)),deduction)
   const [sw,sh]=surfaceSize(room,surface)
+  const ratio=selected?.tileSizeMm?Math.max(selected.tileSizeMm.width,selected.tileSizeMm.height)/Math.min(selected.tileSizeMm.width,selected.tileSizeMm.height):0
+  const herringboneAllowed=ratio>=1.98&&ratio<=4.02&&Math.abs(ratio-Math.round(ratio))<.02
   const cartUnit=(selected?.unit??'').toLowerCase()
   const quantity=info&&selected?(/^(box|boxes|carton|cartons|pack|packs)$/.test(cartUnit)?info.boxes:/^(pc|pcs|piece|pieces|tile|tiles|nos|nos\.)$/.test(cartUnit)?info.tiles:/^(sq\.?\s*ft|sqft|square feet|ft²)$/.test(cartUnit)?Math.ceil(info.area*(1+waste/100)):null):null
   function addSelection(){if(!selected)return;if(quantity&&quantity>0){add(selected,quantity);setNotice('Added '+quantity+' '+selected.unit+' to your cart.')}else if(quantityOf(selected.id)===0){add(selected);setNotice('Product added for enquiry. Confirm selling-unit quantity with the store.')}else setNotice('This product is already in your cart.')}
@@ -154,6 +156,7 @@ export function RoomStudio({products}:{products:Product[]}){
           <button className={roof?primary:button} disabled={!ready||(!house&&view==='orbit')} aria-pressed={roof} onClick={()=>setRoof(v=>!v)}>Roof {roof?'on':'off'}</button>
           <button className={before?primary:button} disabled={!ready} aria-pressed={before} onClick={()=>setBefore(v=>!v)}>{before?'Show design':'Before / after'}</button>
         </div>
+        {!house&&view==='interior'&&ready&&<div className="flex flex-wrap items-center justify-center gap-1.5 px-3 pb-2" aria-label="Walkthrough controls"><button className={button} onClick={()=>engine.current?.move(0,-1)}>← Left</button><button className={button} onClick={()=>engine.current?.move(1,0)}>↑ Forward</button><button className={button} onClick={()=>engine.current?.move(-1,0)}>↓ Back</button><button className={button} onClick={()=>engine.current?.move(0,1)}>Right →</button></div>}
         <div className={'flex flex-wrap gap-2 px-3 pb-3 '+(fullscreen?'text-white':'text-ink-muted')}><p className="text-xs">Drag to rotate · pinch or use +/− to zoom · tap a wall or floor</p><label className="flex flex-1 items-center gap-2 text-xs">Lighting<input aria-label="Room lighting" type="range" min={0} max={1} step={.05} value={lighting} onChange={e=>setLighting(Number(e.target.value))} className="min-w-[70px] flex-1 accent-brand"/></label></div>
       </section>
       <div className="flex min-w-0 flex-col gap-3">
@@ -171,10 +174,11 @@ export function RoomStudio({products}:{products:Product[]}){
           </div>:<div className="mt-3 flex flex-col gap-2">
             <input aria-label="Search catalogue" className={field} placeholder="Search tiles, marble, brand…" value={query} onChange={e=>setQuery(e.target.value)}/>
             <select aria-label="Filter category" className={field} value={category} onChange={e=>setCategory(e.target.value)}><option value="">All catalogue categories</option>{categories.map(c=><option key={c} value={c}>{c.replaceAll('-',' ')}</option>)}</select>
-            {filtered.length?<div className="grid max-h-64 grid-cols-3 gap-2 overflow-auto sm:grid-cols-4 xl:grid-cols-3">{filtered.map(p=><button type="button" key={p.id} aria-pressed={p.id===finish.productId} onClick={()=>update({mode:'tile',productId:p.id})} className={'rounded-lg border-2 p-1 text-left '+(p.id===finish.productId?'border-brand bg-brand/5':'border-border')}><img loading="lazy" src={p.texture} alt={p.name} className="aspect-square w-full rounded object-cover"/><span className="mt-1 line-clamp-2 text-[11px] font-semibold text-ink">{p.name}</span><span className="block truncate text-[10px] text-ink-muted">{p.tileSizeMm?p.tileSizeMm.width+' × '+p.tileSizeMm.height+' mm':'Size not set'}</span></button>)}</div>:<p className="rounded-lg bg-app-bg p-3 text-xs text-ink-muted">{products.length?'No matching tile design.':'Ask the store to add flat product textures in the catalogue.'}</p>}
+            {filtered.length?<div className="grid max-h-64 grid-cols-3 gap-2 overflow-auto sm:grid-cols-4 xl:grid-cols-3">{filtered.map(p=><button type="button" key={p.id} aria-pressed={p.id===finish.productId} onClick={()=>update({mode:'tile',productId:p.id,layout:finish.layout==='herringbone'?'straight':finish.layout})} className={'rounded-lg border-2 p-1 text-left '+(p.id===finish.productId?'border-brand bg-brand/5':'border-border')}><img loading="lazy" src={p.texture} alt={p.name} className="aspect-square w-full rounded object-cover"/><span className="mt-1 line-clamp-2 text-[11px] font-semibold text-ink">{p.name}</span><span className="block truncate text-[10px] text-ink-muted">{p.tileSizeMm?p.tileSizeMm.width+' × '+p.tileSizeMm.height+' mm':'Size not set'}</span></button>)}</div>:<p className="rounded-lg bg-app-bg p-3 text-xs text-ink-muted">{products.length?'No matching tile design.':'Ask the store to add flat product textures in the catalogue.'}</p>}
             <p className="text-xs font-semibold text-ink">{selected?.name??'Select a product'}</p>
             {selected&&!selected.tileSizeMm&&<p className="text-xs text-ink-muted">Preview assumes 600 × 600 mm. Enter actual tile dimensions in the calculator.</p>}
-            <div className="grid grid-cols-3 gap-1.5">{(['straight','staggered','diagonal'] as const).map(x=><button key={x} className={finish.layout===x?primary:button} onClick={()=>update({layout:x})}>{x[0].toUpperCase()+x.slice(1)}</button>)}</div>
+            <div className="grid grid-cols-2 gap-1.5">{(['straight','staggered','diagonal','herringbone'] as const).map(x=><button key={x} className={finish.layout===x?primary:button} disabled={x==='herringbone'&&!herringboneAllowed} onClick={()=>update({layout:x})}>{x[0].toUpperCase()+x.slice(1)}</button>)}</div>
+            {!herringboneAllowed&&<p className="text-[11px] text-ink-muted">Herringbone requires a rectangular tile with a 2:1, 3:1 or 4:1 ratio.</p>}
             <button className={button} onClick={()=>update({rotation:(finish.rotation+90)%360})}>Rotate tile · {finish.rotation}°</button>
             <label className="flex items-center justify-between gap-2 text-xs font-medium text-ink-muted">Grout colour <input type="color" value={finish.grout} onChange={e=>update({grout:e.target.value})} className="h-8 w-12"/></label>
             <label className="flex flex-col gap-1 text-xs font-medium text-ink-muted">Grout width · {finish.groutMm} mm<input type="range" min={0} max={8} step={.5} value={finish.groutMm} onChange={e=>update({groutMm:Number(e.target.value)})} className="accent-brand"/></label>
