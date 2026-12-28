@@ -1,0 +1,49 @@
+name: Visualizer checks
+
+on:
+  push:
+    branches: ['codex/3d-room-visualizer']
+  pull_request:
+    paths:
+      - 'components/contractor/visualizer/**'
+      - 'app/contractor/**/visualizer/**'
+      - 'tests/visualizer*.mjs'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/visualizer-checks.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: visualizer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: node --test tests/visualizer.test.mjs
+      - run: pnpm build
+      - name: Run isolated 3D browser smoke test
+        run: |
+          npm install --prefix "$RUNNER_TEMP/visualizer-browser" --no-save --ignore-scripts playwright-core@1.56.1
+          export PW_CORE_DIR="$RUNNER_TEMP/visualizer-browser/node_modules/playwright-core"
+          export CHROME_PATH="$(command -v google-chrome || command -v chromium)"
+          node tests/visualizer-browser.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: visualizer-browser-screenshots
+          path: visualizer-test-output/
+          if-no-files-found: ignore

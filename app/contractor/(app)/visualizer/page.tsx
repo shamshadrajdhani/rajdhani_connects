@@ -1,6 +1,6 @@
 import type { Metadata } from 'next'
 import { PageHeader } from '@/components/contractor/layout/page-header'
-import { TileVisualizer } from '@/components/contractor/visualizer/tile-visualizer'
+import { VisualizerModes } from '@/components/contractor/visualizer/visualizer-modes'
 import { CartHeaderButton } from '@/components/contractor/cart/cart-controls'
 import { getProductCatalogue } from '@/lib/server/contractor-app'
 
@@ -10,8 +10,8 @@ export default async function VisualizerPage() {
   const { products } = await getProductCatalogue()
   return (
     <>
-      <PageHeader title="Visualizer" subtitle="See tiles on your own wall or floor" action={<CartHeaderButton />} />
-      <TileVisualizer products={products.filter((p) => p.texture)} />
+      <PageHeader title="Visualizer" subtitle="Explore 3D rooms or try tiles on your own photo" action={<CartHeaderButton />} />
+      <VisualizerModes products={products.filter((p) => p.texture)} />
     </>
   )
 }

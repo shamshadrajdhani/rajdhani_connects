@@ -38,6 +38,47 @@ function loadImage(src: string) {
   })
 }
 
+/** Suggest a simple wall/floor boundary using local image gradients; this is an editable
+ * geometric suggestion, not semantic recognition. Furniture, multiple planes and weak edges
+ * can make it ambiguous, so no region is applied unless an edge has broad support. */
+function suggestPlane(photo: HTMLCanvasElement, target: 'floor' | 'wall'): Quad | null {
+  const w = Math.min(240, photo.width)
+  const h = Math.max(1, Math.round(photo.height * w / photo.width))
+  if (h < 24 || w < 24) return null
+  const c = document.createElement('canvas')
+  c.width = w; c.height = h
+  const ctx = c.getContext('2d', { willReadFrequently: true })
+  if (!ctx) return null
+  ctx.drawImage(photo, 0, 0, w, h)
+  const pixels = ctx.getImageData(0, 0, w, h).data
+  const light = (x: number, y: number) => {
+    const i = (Math.max(0, Math.min(h - 1, y)) * w + Math.max(0, Math.min(w - 1, x))) * 4
+    return pixels[i] * .299 + pixels[i + 1] * .587 + pixels[i + 2] * .114
+  }
+  let best = { score: 0, support: 0, mid: 0, slope: 0 }
+  for (let mid = Math.floor(h * .32); mid <= h * .80; mid += 2) {
+    for (let tilt = -0.3; tilt <= .301; tilt += .06) {
+      const slope = tilt * h / w
+      let score = 0, count = 0, support = 0
+      for (let x = 5; x < w - 5; x += 3) {
+        const y = Math.round(mid + slope * (x - w / 2))
+        if (y < 3 || y >= h - 3) continue
+        const edge = Math.max(Math.abs(light(x,y+2)-light(x,y-2)), .8*Math.abs(light(x,y+3)-light(x,y)))
+        score += Math.min(70, edge); count++
+        if (edge > 15) support++
+      }
+      if (!count || support/count < .48) continue
+      const weighted = score/count * (1 - .35*Math.abs(mid/h-.60))
+      if (weighted > best.score) best = { score: weighted, support: support/count, mid, slope }
+    }
+  }
+  if (best.score < 20 || best.support < .48) return null
+  const W = photo.width, H = photo.height
+  const a = Math.max(.14, Math.min(.88,(best.mid - best.slope*w/2)/h))*H
+  const b = Math.max(.14, Math.min(.88,(best.mid + best.slope*w/2)/h))*H
+  return target === 'floor' ? [{x:0,y:a},{x:W,y:b},{x:W,y:H},{x:0,y:H}] : [{x:0,y:0},{x:W,y:0},{x:W,y:b},{x:0,y:a}]
+}
+
 /**
  * Try catalogue tiles on your own photo: upload a wall/floor/room photo, tap the 4 corners of an
  * area, pick a tile. Several areas (e.g. floor + wall) can each have their own tile. The photo stays
@@ -68,6 +109,8 @@ export function TileVisualizer({ products }: { products: Product[] }) {
   const [lighting, setLighting] = useState(0.55)
   const [texturesReady, setTexturesReady] = useState(0)
   const [busy, setBusy] = useState(false)
+  const [photoNotice, setPhotoNotice] = useState('')
+  const [photoError, setPhotoError] = useState('')
   const [added, setAdded] = useState(false)
 
   const active = areas.find((a) => a.id === activeId) ?? null
@@ -101,10 +144,11 @@ export function TileVisualizer({ products }: { products: Product[] }) {
   async function onPhoto(file: File | undefined) {
     if (!file) return
     setBusy(true)
+    setPhotoError('')
+    setPhotoNotice('')
+    const url = URL.createObjectURL(file)
     try {
-      const url = URL.createObjectURL(file)
       const img = await loadImage(url)
-      URL.revokeObjectURL(url)
       const scale = Math.min(1, MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight))
       const w = Math.round(img.naturalWidth * scale)
       const h = Math.round(img.naturalHeight * scale)
@@ -138,7 +182,10 @@ export function TileVisualizer({ products }: { products: Product[] }) {
       setActiveId(first.id)
       setPhotoSize({ w, h })
       setAdded(false)
+    } catch {
+      setPhotoError('Could not open this image. Please choose a supported JPEG, PNG or WebP photo.')
     } finally {
+      URL.revokeObjectURL(url)
       setBusy(false)
     }
   }
@@ -417,6 +464,23 @@ export function TileVisualizer({ products }: { products: Product[] }) {
 
   const update = (patch: Partial<Area>) => active && setAreas((all) => all.map((a) => (a.id === active.id ? { ...a, ...patch } : a)))
 
+  function suggest(target: 'floor' | 'wall') {
+    if (!photoRef.current) return
+    const points = suggestPlane(photoRef.current, target)
+    if (!points) {
+      setPhotoNotice('No clear boundary found. Tap four corners manually for an accurate preview.')
+      return
+    }
+    if (active) update({ points })
+    else {
+      const area = { ...newArea(), points }
+      setAreas(all => [...all, area])
+      setActiveId(area.id)
+    }
+    setPhotoNotice('Suggested area applied. Drag the four handles to correct it, especially near furniture and corners.')
+    setAdded(false)
+  }
+
   function addArea() {
     const area = newArea(active?.productId)
     setAreas((all) => [...all, area])
@@ -467,8 +531,9 @@ export function TileVisualizer({ products }: { products: Product[] }) {
 
   return (
     <main className="flex flex-col gap-3 p-4">
-      <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => onPhoto(e.target.files?.[0])} />
+      <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => { void onPhoto(e.target.files?.[0]); e.currentTarget.value = '' }} />
 
+      {photoError && <p role="alert" className="rounded-lg bg-red-50 p-3 text-xs text-red-800">{photoError}</p>}
       {!photoSize ? (
         <button
           type="button"
@@ -489,6 +554,15 @@ export function TileVisualizer({ products }: { products: Product[] }) {
               ? `Tap the ${['first', 'second', 'third', 'fourth'][active!.points.length]} corner of the wall or floor (${active!.points.length}/4).`
               : 'Drag the white corners to adjust. Tap another area to edit it, or add a new area for a different tile.'}
           </p>
+          <div className="rounded-xl border border-border bg-white p-3">
+            <p className="mb-2 text-xs font-semibold text-ink">Quick area suggestion</p>
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" onClick={() => suggest('floor')} className="rounded-lg border border-border px-2 py-2.5 text-xs font-semibold text-ink">Suggest floor</button>
+              <button type="button" onClick={() => suggest('wall')} className="rounded-lg border border-border px-2 py-2.5 text-xs font-semibold text-ink">Suggest wall</button>
+            </div>
+            <p className="mt-2 text-[11px] text-ink-muted">Local edge detection works best on a clear single plane. Manual corners are always available.</p>
+            {photoNotice && <p role="status" className="mt-2 text-xs text-ink">{photoNotice}</p>}
+          </div>
           <div className={fullscreen ? 'fixed inset-0 z-[70] flex flex-col bg-black' : 'relative'}>
             {fullscreen && (
               <div className="flex items-center gap-2 px-3 pt-[calc(env(safe-area-inset-top)+0.5rem)] pb-2 text-white">
