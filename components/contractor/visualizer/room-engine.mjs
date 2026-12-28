@@ -214,7 +214,7 @@ export function createRoomEngine(host,callbacks){
   let materialLibrary;scene.add(root);
   const outline = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({color:'#3b806c',transparent:true,opacity:.85,depthTest:true}));outline.visible=false;scene.add(outline);
   const images=new Map()
-  let night=false,recording=false,level=.6
+  let night=false,recording=false,stopFilm=false,level=.6
   const lampLights=[]
   const chairAsset=new GLTFLoader().loadAsync('/studio/chair.glb').then(v=>v.scene).catch(()=>null)
   function lighting(){
@@ -222,7 +222,7 @@ export function createRoomEngine(host,callbacks){
     sun.intensity=night?.22:1.2+level*2.7
     scene.environmentIntensity=night?.18:.46
     scene.background.set(night?'#17212b':'#e5e7e4')
-    for(const lamp of lampLights)lamp.intensity=night?10:1.1
+    for(const lamp of lampLights)lamp.intensity=lamp.userData.daylight?(night?0:5*level):(night?10:1.1)
     dirty=true
   }
   function imageFor(url){
@@ -247,7 +247,7 @@ export function createRoomEngine(host,callbacks){
   function build(rooms){
     const token=++sceneToken;lampLights.length=0;dispose(root);scene.remove(root);root=new THREE.Group();scene.add(root);roomObjects=new Map();surfaces=new Map();materialLibrary=materials();allRooms=rooms;
     for(const r of rooms){
-      const w=r.width*FT,d=r.depth*FT,h=r.height*FT,t=.11,g=group(root,r.x,0,r.z);
+      const w=r.width*FT,d=r.depth*FT,h=r.height*FT,t=.11,g=group(root,r.x,(r.level??0)*5.05,r.z);
       const floor=surface(g,r,'floor',w,.1,d,0,-.05,0);
       const back=surface(g,r,'back',w,h,t,0,h/2,-d/2);
       const front=surface(g,r,'front',w,h,t,0,h/2,d/2);
@@ -273,6 +273,10 @@ export function createRoomEngine(host,callbacks){
       for(const sign of [-1,1]){
         const wing=group(bk,sign*frameWidth*.48,0,.075)
         for(let j=0;j<9;j++)cylinder(wing,materialLibrary.linen,.028,.037,1.62,j*.027*sign,1.48,.022*Math.sin(j*2))
+      }
+      if(r.kind!=='terrace'){
+        const daylight=new THREE.PointLight('#e2edff',3,Math.max(w,d)*1.4,2);daylight.position.set(bk.position.x,1.65,-d/2+.18);g.add(daylight);daylight.userData.daylight=true;lampLights.push(daylight)
+        box(decor,materialLibrary.ceramic,(r.window??4)*FT+.15,.055,.22,bk.position.x,1.65-3.4*FT/2,-d/2+.06)
       }
       const light=new THREE.PointLight('#ffca85',1,Math.max(w,d)*1.25,2)
       light.position.set(0,h-.29,0);g.add(light);lampLights.push(light)
@@ -315,6 +319,7 @@ export function createRoomEngine(host,callbacks){
       if(r.kind==='terrace'){bk.visible=false;door.visible=false;for(const mesh of [front,left,right]){mesh.scale.y=.33;mesh.position.y=h*.165}}
       f.scale.setScalar(Math.min(1,w/3.65,d/3.45,r.shape==='L'?.79:1))
       if(r.shape==='L'){f.position.x=-.07*w;f.position.z=-.07*d}
+      f.position.x+=(r.furnX??0)*FT;f.position.z+=(r.furnZ??0)*FT;f.rotation.y=(r.furnAngle??0)*Math.PI/180
       roomObjects.set(r.id,{g,r,w,d,h,wall:{back,front,left,right},ceiling,f,bk,door,floor});
     }
     lighting();applyDesigns(applied,products,before);markSelected(selected,activeSurface);
@@ -343,15 +348,15 @@ export function createRoomEngine(host,callbacks){
       const minX=Math.min(...allRooms.map(r=>r.x-r.width*FT/2)),maxX=Math.max(...allRooms.map(r=>r.x+r.width*FT/2));
       const minZ=Math.min(...allRooms.map(r=>r.z-r.depth*FT/2)),maxZ=Math.max(...allRooms.map(r=>r.z+r.depth*FT/2));
       const cx=(minX+maxX)/2,cz=(minZ+maxZ)/2,span=Math.max(maxX-minX,maxZ-minZ)*(camera.aspect<1?1.35:1);
-      controls.target.set(cx,0,cz);camera.position.set(cx+span*.8,span*1.04,cz+span*.9);controls.minDistance=3;controls.maxDistance=70;
+      const top=Math.max(...allRooms.map(r=>(r.level??0)*5.05+r.height*FT));controls.target.set(cx,top*.42,cz);camera.position.set(cx+span*.8,top+span*.9,cz+span*.9);controls.minDistance=3;controls.maxDistance=Math.max(70,span*4);
     }else if(interior){
-      controls.target.set(o.g.position.x,1.35,o.g.position.z-o.d*.30);
-      camera.position.set(o.g.position.x+o.w*(o.r.shape==='L'?-.18:.29),Math.min(o.h*.59,1.68),o.g.position.z+o.d*.40);
+      controls.target.set(o.g.position.x,o.g.position.y+1.35,o.g.position.z-o.d*.30);
+      camera.position.set(o.g.position.x+o.w*(o.r.shape==='L'?-.18:.29),o.g.position.y+Math.min(o.h*.59,1.68),o.g.position.z+o.d*.40);
       controls.minDistance=.35;controls.maxDistance=Math.max(o.w,o.d)*.94;
     }else{
       const span=Math.max(o.w,o.d)*(camera.aspect<1?1.25:1);
-      controls.target.set(o.g.position.x,o.h*.43,o.g.position.z);
-      camera.position.set(o.g.position.x+span*.84,span*.76+o.h*.43,o.g.position.z+span*1.02);
+      controls.target.set(o.g.position.x,o.g.position.y+o.h*.43,o.g.position.z);
+      camera.position.set(o.g.position.x+span*.84,o.g.position.y+span*.76+o.h*.43,o.g.position.z+span*1.02);
       controls.minDistance=1.1;controls.maxDistance=span*3.8;
     }
     controls.update();dirty=true;
@@ -410,25 +415,32 @@ export function createRoomEngine(host,callbacks){
     style(mode,dark){
       night=dark
       renderer.setPixelRatio(mode==='lite'?.8:mode==='ultra'?Math.min(3,3840/Math.max(1,host.clientWidth)):Math.min(devicePixelRatio||1,1.65))
+      const shadowSize=mode==='ultra'?2048:1024;if(sun.shadow.mapSize.x!==shadowSize){sun.shadow.map?.dispose();sun.shadow.map=null;sun.shadow.mapSize.set(shadowSize,shadowSize)}
       renderer.shadowMap.enabled=mode!=='lite';lighting();resize()
     },
-    async film(){
+    cancelFilm(){stopFilm=true},
+    async film(seconds=8,project=false){
       if(recording||!window.MediaRecorder||!renderer.domElement.captureStream)throw Error('Recording unavailable')
       const stream=renderer.domElement.captureStream(24),rec=new MediaRecorder(stream),parts=[]
-      const start=camera.position.clone(),center=controls.target.clone(),delta=start.clone().sub(center)
+      const start=camera.position.clone(),savedTarget=controls.target.clone(),prior={currentRoom,house,view};stopFilm=false
       const done=new Promise((resolve,reject)=>{rec.ondataavailable=e=>{if(e.data.size)parts.push(e.data)};rec.onerror=reject;rec.onstop=()=>resolve(new Blob(parts,{type:rec.mimeType}))})
       recording=true;controls.enabled=false
       try{
-        rec.start();const now=performance.now()
-        await new Promise(resolve=>{function tick(){
-          const t=Math.min(1,(performance.now()-now)/8000)
-          if(dead||t===1){resolve();return}
-          camera.position.copy(delta).applyAxisAngle(new THREE.Vector3(0,1,0),interior?.23*Math.sin(Math.PI*2*t):Math.PI*2*t).add(center)
-          camera.lookAt(center);dirty=true;requestAnimationFrame(tick)
-        }tick()})
+        rec.start()
+        for(const id of project?allRooms.map(r=>r.id):[currentRoom]){
+          if(dead||stopFilm)break
+          if(project)setView(id,false,'interior')
+          const center=controls.target.clone(),delta=camera.position.clone().sub(center),now=performance.now()
+          await new Promise(resolve=>{function tick(){
+            const t=Math.min(1,(performance.now()-now)/(Math.min(20,Math.max(4,seconds))*1000))
+            if(dead||stopFilm||t===1){resolve();return}
+            camera.position.copy(delta).applyAxisAngle(new THREE.Vector3(0,1,0),interior?.24*Math.sin(Math.PI*2*t):Math.PI*2*t).multiplyScalar(interior?1-.15*Math.sin(Math.PI*t):1).add(center)
+            camera.lookAt(center);dirty=true;requestAnimationFrame(tick)
+          }tick()})
+        }
         if(rec.state!=='inactive')rec.stop()
         return await done
-      }finally{stream.getTracks().forEach(t=>t.stop());camera.position.copy(start);controls.enabled=true;controls.update();recording=false;dirty=true}
+      }finally{stream.getTracks().forEach(t=>t.stop());if(!dead){setView(prior.currentRoom,prior.house,prior.view);camera.position.copy(start);controls.target.copy(savedTarget);controls.enabled=true;controls.update();dirty=true}recording=false}
     },
     zoom(factor){const v=camera.position.clone().sub(controls.target);const len=THREE.MathUtils.clamp(v.length()*factor,controls.minDistance,controls.maxDistance);camera.position.copy(controls.target).add(v.setLength(len));controls.update();dirty=true;},
     move(forward,right){

@@ -1,1 +1,1 @@
-export function preview(session:unknown,src:string,width:number,height:number):Promise<void>
+export function preview(session:unknown,src:string,width:number,height:number,surfaceWidth?:number,surfaceHeight?:number):Promise<void>

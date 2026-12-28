@@ -42,3 +42,13 @@ test('mask stays connected without wrapping or crossing furniture',()=>{
  const rgb=Uint8ClampedArray.from([90,92,0,90,0,90].flatMap(n=>[n,n,n,255]))
  assert.deepEqual([...isolate(rgb,3,2,0,0,10)].filter((_,i)=>i%4===3),[255,255,0,255,0,0])
 })
+
+import {overlaps,projectQuote} from '../components/contractor/visualizer/project.mjs'
+test('floor-aware overlap and pooled project cartons',()=>{
+ const a={...ROOMS[0],x:3,z:3,width:10,depth:10},b={...a,id:'b',level:1}
+ assert.equal(overlaps(a,b),false);assert.equal(overlaps(a,{...b,level:0}),true)
+ const product={id:'1',name:'Tile',tileSizeMm:{width:600,height:600},studio:{pack:4,price:500}}
+ const finish=finishFor('floor',{mode:'tile',productId:'1',layout:'checker',accent:'1'})
+ const q=projectQuote([a,b],{[a.id]:{floor:finish},b:{floor:finish}},[product],0,[0,0,0,0,0,0])
+ assert.equal(q.items[0].area,200);assert.equal(q.items[0].boxes,13);assert.equal(q.total,6500)
+})

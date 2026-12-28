@@ -8,6 +8,8 @@ import { ROOMS, SURFACES, finishFor, surfaceSize, type Surface, type Room, type 
 import type { RoomEngine } from './room-engine.mjs'
 import { shapeArea, openings, estimate, layoutPlan } from './plan.mjs'
 import { shareRoom } from '@/app/contractor/studio-actions'
+import { HousePlan } from './house-plan'
+import { ProjectQuote } from './project-quote'
 import { ARPreview } from './ar-preview'
 function download(blob:Blob,name:string){
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
@@ -23,9 +25,10 @@ function bounded(n: unknown, fallback:number, min:number,max:number){return type
 function layoutRooms(dim:Dimensions):Room[]{
   const slots=ROOMS.map((r,i)=>dim[r.id]?.slot??i)
   const valid=new Set(slots).size===6&&slots.every(n=>Number.isInteger(n)&&n>=0&&n<6)
-  return layoutPlan(ROOMS.map((r,i)=>{
+  const extra=Object.keys(dim).filter(id=>/^room-[a-z0-9]{1,12}$/.test(id)).slice(0,12).map(id=>({...ROOMS[0],id,label:'Custom room',width:12,depth:12}))
+  return layoutPlan([...ROOMS,...extra].map((r,i)=>{
     const p=dim[r.id]??{}
-    return {...r,width:bounded(p.width,r.width,8,40),depth:bounded(p.depth,r.depth,8,40),height:bounded(p.height,r.height,8,16),slot:valid?slots[i]:i,
+    return {...r,width:bounded(p.width,r.width,8,40),depth:bounded(p.depth,r.depth,8,40),height:bounded(p.height,r.height,8,16),slot:i<6&&valid?slots[i]:i,level:Math.round(bounded(p.level,0,0,2)),planX:typeof p.planX==='number'?bounded(p.planX,20,0,200):undefined,planZ:typeof p.planZ==='number'?bounded(p.planZ,20,0,200):undefined,furnX:bounded(p.furnX,0,-3,3),furnZ:bounded(p.furnZ,0,-3,3),furnAngle:bounded(p.furnAngle,0,-180,180),
       kind:ROOMS.find(x=>x.kind===p.kind)?.kind??r.kind,label:typeof p.label==='string'?p.label.slice(0,45):r.label,
       shape:p.shape==='L'?'L':'rectangle',steps:p.steps===true,door:bounded(p.door,2.6,2,4),window:bounded(p.window,4,1,7),doorPos:bounded(p.doorPos,.83,0,1),windowPos:bounded(p.windowPos,.31,0,1)}
   }))
@@ -36,11 +39,11 @@ function layoutRooms(dim:Dimensions):Room[]{
 function validatedDesigns(input:unknown,products:Product[]):Designs{
   if(!input||typeof input!=='object')return {}
   const out:Designs={}
-  for(const r of ROOMS)for(const {id} of SURFACES){
-    const p=(input as Designs)[r.id]?.[id];if(!p||typeof p!=='object')continue
+  for(const roomId of Object.keys(input).filter(id=>ROOMS.some(r=>r.id===id)||/^room-[a-z0-9]{1,12}$/.test(id)).slice(0,18))for(const {id} of SURFACES){
+    const p=(input as Designs)[roomId]?.[id];if(!p||typeof p!=='object')continue
     const f=finishFor(id)
-    out[r.id]??={}
-    out[r.id][id]={mode:p.mode==='tile'&&products.some(x=>x.id===p.productId&&x.texture)?'tile':'paint',productId:typeof p.productId==='string'?p.productId:'',color:/^#[0-9a-f]{6}$/i.test(p.color)?p.color:f.color,accent:products.find(x=>x.id===p.accent)?.id,face:products.find(x=>x.id===p.productId)?.studio?.faces.find(x=>x===p.face),zone:['half','band','skirting','border'].includes(p.zone??'')?p.zone:'full',layout:['checker','bookmatch','basket','chevron'].includes(p.layout)||p.layout==='staggered'||p.layout==='diagonal'||p.layout==='herringbone'?p.layout:'straight',rotation:bounded(p.rotation,0,0,270),grout:/^#[0-9a-f]{6}$/i.test(p.grout)?p.grout:f.grout,groutMm:bounded(p.groutMm,2,0,10),gloss:bounded(p.gloss,.28,0,.95)}
+    out[roomId]??={}
+    out[roomId][id]={mode:p.mode==='tile'&&products.some(x=>x.id===p.productId&&x.texture)?'tile':'paint',productId:typeof p.productId==='string'?p.productId:'',color:/^#[0-9a-f]{6}$/i.test(p.color)?p.color:f.color,accent:products.find(x=>x.id===p.accent)?.id,face:products.find(x=>x.id===p.productId)?.studio?.faces.find(x=>x===p.face),zone:['half','band','skirting','border'].includes(p.zone??'')?p.zone:'full',layout:['checker','bookmatch','basket','chevron'].includes(p.layout)||p.layout==='staggered'||p.layout==='diagonal'||p.layout==='herringbone'?p.layout:'straight',rotation:bounded(p.rotation,0,0,270),grout:/^#[0-9a-f]{6}$/i.test(p.grout)?p.grout:f.grout,groutMm:bounded(p.groutMm,2,0,10),gloss:bounded(p.gloss,.28,0,.95)}
   }
   return out
 }
@@ -51,7 +54,7 @@ function NumberInput({label,value,min,max,onChange,step=1}:{label:string;value:n
 }
 
 export function RoomStudio({products,templates,saved}:{products:Product[];templates:Room[];saved:{room:string;dimensions:Room;finishes:Designs[string]}[]}){
-  const [compact,setCompact]=useState(false)
+  const [compact,setCompact]=useState(false),[tourLength,setTourLength]=useState(12),[tourScope,setTourScope]=useState('room')
   const [night,setNight]=useState(false),[quality,setQuality]=useState('balanced'),[filming,setFilming]=useState(false)
   const [plans,setPlans]=useState(saved),[busy,setBusy]=useState(false)
   const [rates,setRates]=useState([0,4,.3,0,0,0])
@@ -141,6 +144,13 @@ export function RoomStudio({products,templates,saved}:{products:Product[];templa
     }catch(e){if(!(e instanceof Error&&e.name==='AbortError'))setError('Could not export the image. Check image permissions and try again.')}
   }
   function editRoom(change:Partial<Room>){setDimensions(old=>({...old,[roomId]:{...old[roomId],...change}}))}
+  function movePlan(id:string,change:Partial<Room>){setDimensions(old=>({...old,[id]:{...old[id],...change}}))}
+  function addRoom(){
+    if(rooms.length>=18)return
+    const id='room-'+Date.now().toString(36),planX=Math.max(0,...rooms.filter(r=>!r.level).map(r=>r.x/.3048+r.width/2))+7
+    if(planX>194){setNotice('No space. Move existing rooms or use another floor.');return}
+    movePlan(id,{label:'New room',width:12,depth:12,height:10,kind:'living',planX,planZ:7,level:0});selectRoom(id)
+  }
   const savedRoom=plans.find(p=>p.room===roomId)
   async function sync(remove=false){
     setBusy(true)
@@ -151,7 +161,7 @@ export function RoomStudio({products,templates,saved}:{products:Product[];templa
   async function record(){
     if(!engine.current)return
     setFilming(true)
-    try{const clip=await engine.current.film();download(clip,'room-tour.'+(clip.type.includes('mp4')?'mp4':'webm'))}
+    try{const clip=await engine.current.film(tourLength,tourScope==='project');download(clip,'room-tour.'+(clip.type.includes('mp4')?'mp4':'webm'))}
     catch{setError('Video recording unavailable. Try exporting a photo.')}finally{setFilming(false)}
   }
   const area=Math.max(0,shapeArea(room,surface)-deduction)
@@ -194,6 +204,7 @@ export function RoomStudio({products,templates,saved}:{products:Product[];templa
           {!ready&&<div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[#e4e5e2] p-5 text-center text-sm text-[#253331]"><p>{error||'Preparing your 3D room…'}</p>{error&&<button className={button} onClick={()=>setForce(x=>x+1)}>Retry 3D</button>}</div>}
           {ready&&<><div className="pointer-events-none absolute top-3 left-3 rounded-xl bg-white/90 px-3 py-2 shadow-sm"><p className="text-xs font-bold text-ink">{house?'Whole house':room.label}</p><p className="text-[11px] text-ink-muted">{before?'Original finish':SURFACES.find(x=>x.id===surface)?.label+' · '+sw+' × '+sh+' ft'}</p></div><div className="absolute right-2 bottom-2 flex gap-1"><button aria-label="Zoom out" className="rounded-lg bg-white/95 px-3 py-2 font-bold text-ink shadow" onClick={()=>engine.current?.zoom(1.18)}>−</button><button aria-label="Zoom in" className="rounded-lg bg-white/95 px-3 py-2 font-bold text-ink shadow" onClick={()=>engine.current?.zoom(.85)}>+</button><button className="rounded-lg bg-white/95 px-3 py-2 text-xs font-bold text-ink shadow" onClick={()=>setFullscreen(v=>!v)}>{fullscreen?'Exit':'Full screen'}</button></div></>}
         </div>
+        {!fullscreen&&<div className="flex gap-2 p-2 text-xs"><select aria-label="Tour scope" className={button} value={tourScope} onChange={e=>setTourScope(e.target.value)}><option value="room">Current room</option><option value="project">Every room</option></select><select aria-label="Seconds per room" className={button} value={tourLength} onChange={e=>setTourLength(+e.target.value)}>{[8,12,20].map(n=><option key={n} value={n}>{n}s per room</option>)}</select></div>}
         {!fullscreen&&<button className="w-full bg-slate-900 py-2 text-xs font-semibold text-white xl:hidden" onClick={()=>setCompact(!compact)}>{compact?'Expand preview & controls':'Pin preview while choosing tiles'}</button>}
         <div className={compact&&!fullscreen?'hidden xl:block':''}>
         <div className={'flex flex-wrap items-center gap-2 p-2 '+(fullscreen?'text-white':'')}>
@@ -205,13 +216,16 @@ export function RoomStudio({products,templates,saved}:{products:Product[];templa
           <button className={before?primary:button} disabled={!ready} aria-pressed={before} onClick={()=>setBefore(v=>!v)}>{before?'Show design':'Before / after'}</button>
           <select aria-label="Render quality" className={button} value={quality} onChange={e=>setQuality(e.target.value)}><option value="lite">Lite</option><option value="balanced">Balanced</option><option value="ultra">HD</option></select>
           <button className={button} onClick={()=>setNight(!night)}>{night?'☾ Night':'☀ Day'}</button>
-          <button className={button} disabled={!ready||filming} onClick={record}>{filming?'Recording…':'Record 8s tour'}</button>
+          <button className={button} disabled={!ready||filming} onClick={record}>{filming?'Recording…':'Record tour'}</button>{filming&&<button className={button} onClick={()=>engine.current?.cancelFilm()}>Stop & save</button>}
         </div>
         {!house&&view==='interior'&&ready&&<div className="flex flex-wrap items-center justify-center gap-1.5 px-3 pb-2" aria-label="Walkthrough controls"><button className={button} onClick={()=>engine.current?.move(0,-1)}>← Left</button><button className={button} onClick={()=>engine.current?.move(1,0)}>↑ Forward</button><button className={button} onClick={()=>engine.current?.move(-1,0)}>↓ Back</button><button className={button} onClick={()=>engine.current?.move(0,1)}>Right →</button></div>}
         <div className={'flex flex-wrap gap-2 px-3 pb-3 '+(fullscreen?'text-white':'text-ink-muted')}><p className="text-xs">Drag to rotate · pinch or use +/− to zoom · tap a wall or floor</p><label className="flex flex-1 items-center gap-2 text-xs">Lighting<input aria-label="Room lighting" type="range" min={0} max={1} step={.05} value={lighting} onChange={e=>setLighting(Number(e.target.value))} className="min-w-[70px] flex-1 accent-brand"/></label></div>
         </div>
       </section>
       <div className="flex min-w-0 flex-col gap-3">
+        <HousePlan rooms={rooms} selected={roomId} onSelect={selectRoom} onMove={movePlan}/>
+        <div className="flex flex-wrap gap-2"><button className={button} disabled={rooms.length>=18} onClick={addRoom}>+ Add custom room</button>{roomId.startsWith('room-')&&<button className={button} onClick={()=>{setDimensions(old=>{const next={...old};delete next[roomId];return next});clearRoom();selectRoom('living')}}>Remove custom room locally</button>}</div>
+        <ProjectQuote rooms={rooms} designs={designs} products={products} waste={waste} rates={rates}/>
         <section className={panel}>
           <h3 className="text-sm font-bold text-ink">Room measurements</h3><p className="mb-2 text-xs text-ink-muted">Enter your actual dimensions in feet.</p>
           <div className="grid grid-cols-3 gap-2"><NumberInput label="Width (ft)" min={8} max={40} step={.5} value={room.width} onChange={n=>changeDimension('width',n)}/><NumberInput label="Depth (ft)" min={8} max={40} step={.5} value={room.depth} onChange={n=>changeDimension('depth',n)}/><NumberInput label="Height (ft)" min={8} max={16} step={.5} value={room.height} onChange={n=>changeDimension('height',n)}/></div>
@@ -223,7 +237,10 @@ export function RoomStudio({products,templates,saved}:{products:Product[];templa
           <NumberInput label="Window width (ft)" min={1} max={7} step={.1} value={room.window!} onChange={v=>editRoom({window:v})}/>
           {(['doorPos','windowPos'] as const).map((key,i)=><label key={key}>{i?'Window':'Door'} position<input className="w-full" type="range" min="0" max="1" step=".01" value={room[key]} onChange={e=>editRoom({[key]:+e.target.value})}/></label>)}
           </div>
-          <p className="my-2">Swap position in house</p><div className="grid grid-cols-3 gap-1">{[...rooms].sort((a,b)=>a.slot!-b.slot!).map(r=><button key={r.id} className={r.id===roomId?primary:button} onClick={()=>setDimensions(old=>({...old,[r.id]:{...old[r.id],slot:room.slot},[roomId]:{...old[roomId],slot:r.slot}}))}>{r.label}</button>)}</div>
+          <p className="my-2">Swap position in house</p><div className="grid grid-cols-3 gap-1">{[...rooms].filter(r=>ROOMS.some(x=>x.id===r.id)&&r.planX==null&&r.planZ==null).sort((a,b)=>a.slot!-b.slot!).map(r=><button key={r.id} className={r.id===roomId?primary:button} onClick={()=>setDimensions(old=>({...old,[r.id]:{...old[r.id],slot:room.slot},[roomId]:{...old[roomId],slot:r.slot}}))}>{r.label}</button>)}</div>
+          <label className="block">Room name <input className={field} maxLength={45} value={room.label} onChange={e=>editRoom({label:e.target.value})}/></label>
+          <label>Room type <select className={field} value={room.kind} onChange={e=>editRoom({kind:e.target.value})}>{ROOMS.map(r=><option value={r.kind} key={r.id}>{r.label}</option>)}</select></label>
+          <div className="grid grid-cols-3 gap-2"><NumberInput label="Furniture X ft" min={-3} max={3} step={.5} value={room.furnX??0} onChange={furnX=>editRoom({furnX})}/><NumberInput label="Furniture Z ft" min={-3} max={3} step={.5} value={room.furnZ??0} onChange={furnZ=>editRoom({furnZ})}/><NumberInput label="Rotation °" min={-180} max={180} step={15} value={room.furnAngle??0} onChange={furnAngle=>editRoom({furnAngle})}/></div>
           {templates.map((t,i)=><button className={button} key={i} onClick={()=>editRoom(t)}>Apply {t.label}</button>)}
           <button className={button+' mt-2'} onClick={()=>download(new Blob([JSON.stringify(room)],{type:'application/json'}),'room.json')}>Export room template</button>
           </details></section>
@@ -240,7 +257,7 @@ export function RoomStudio({products,templates,saved}:{products:Product[];templa
             {filtered.length?<div className="grid max-h-64 grid-cols-3 gap-2 overflow-auto sm:grid-cols-4 xl:grid-cols-3">{filtered.map(p=><button type="button" key={p.id} aria-pressed={p.id===finish.productId} onClick={()=>update({mode:'tile',productId:p.id,face:undefined,gloss:p.studio?.finish==='Gloss'?.84:p.studio?.finish==='Satin'?.45:.18,layout:finish.layout==='basket'||finish.layout==='herringbone'?'straight':finish.layout})} className={'rounded-lg border-2 p-1 text-left '+(p.id===finish.productId?'border-brand bg-brand/5':'border-border')}><img loading="lazy" src={p.texture} alt={p.name} className="aspect-square w-full rounded object-cover"/><span className="mt-1 line-clamp-2 text-[11px] font-semibold text-ink">{p.name}</span><span className="block truncate text-[10px] text-ink-muted">{p.tileSizeMm?p.tileSizeMm.width+' × '+p.tileSizeMm.height+' mm':'Size not set'}</span></button>)}</div>:<p className="rounded-lg bg-app-bg p-3 text-xs text-ink-muted">{products.length?'No matching tile design.':'Ask the store to add flat product textures in the catalogue.'}</p>}
             <p className="text-xs font-semibold text-ink">{selected?.name??'Select a product'}</p>{selected?.studio&&<><p className="text-xs">{selected.studio.finish} · {selected.studio.thickness} mm · {selected.studio.use} · {selected.studio.stock??'—'} boxes available</p>
 <div className="flex gap-1">{[selected.texture,...selected.studio.faces].map((url,i)=><button key={i} className={button} onClick={()=>update({face:i?url:undefined})}><img src={url} alt={'Face '+(i+1)} className="size-9"/></button>)}</div></>}
-{selected?.texture&&<ARPreview src={finish.face||selected.texture} width={widthMm} height={heightMm}/>}
+{selected?.texture&&<ARPreview src={finish.face||selected.texture} width={widthMm} height={heightMm} surfaceWidth={sw} surfaceHeight={sh}/>}
 <select aria-label="Accent area" className={field} value={finish.zone??'full'} onChange={e=>update({zone:e.target.value})}>{['full','half','skirting','band','border'].map(z=><option key={z} value={z}>Accent · {z==='full'?'None':z}</option>)}</select>
 <select aria-label="Second tile" className={field} value={finish.accent??''} onChange={e=>update({accent:e.target.value})}><option value="">Use paint for accent / checker</option>{products.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select>
 {!finish.accent&&<label className="text-xs">Accent paint <input type="color" value={finish.color} onChange={e=>update({color:e.target.value})}/></label>}

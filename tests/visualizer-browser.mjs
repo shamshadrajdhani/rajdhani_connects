@@ -81,6 +81,9 @@ try{
   })
   await page.waitForTimeout(350)
   assert.ok(await page.evaluate(()=>window.fixture.engine.snapshot().length>5000),'mobile renderer resized')
+  await page.evaluate(()=>{const {engine,rooms}=window.fixture;engine.build(rooms.map((r,i)=>({...r,level:i%3,furnAngle:15})));engine.setView('living',true)})
+  const upper=await page.evaluate(()=>window.fixture.engine.snapshot())
+  assert.ok(upper.length>5000,'multistorey scene renders')
   const errors=await page.evaluate(()=>window.fixture.errors);
   assert.deepEqual(errors,[],'renderer reported texture/context errors');assert.deepEqual(pageErrors,[],'browser runtime errors');
   await page.evaluate(()=>window.fixture.engine.dispose());

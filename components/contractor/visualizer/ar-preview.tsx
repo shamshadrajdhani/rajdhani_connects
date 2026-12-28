@@ -1,7 +1,8 @@
 'use client'
 import {useEffect,useState,useRef} from 'react'
-export function ARPreview({src,width,height}:{src:string;width:number;height:number}){
+export function ARPreview({src,width,height,surfaceWidth,surfaceHeight}:{src:string;width:number;height:number;surfaceWidth:number;surfaceHeight:number}){
   const [available,setAvailable]=useState(false),[message,setMessage]=useState('')
+  const [full,setFull]=useState(false)
   const active=useRef<any>(null)
   useEffect(()=>{
     const xr=(navigator as any).xr
@@ -16,8 +17,8 @@ export function ARPreview({src,width,height}:{src:string;width:number;height:num
       active.current=session
       session.addEventListener('end',()=>{active.current=null;setMessage('')},{once:true})
       const {preview}=await import('./ar.mjs')
-      if(active.current===session)await preview(session,src,width,height)
+      if(active.current===session)await preview(session,src,width,height,full?surfaceWidth*.3048:width*.003,full?surfaceHeight*.3048:height*.003)
     }catch{await active.current?.end().catch(()=>{});setMessage('Unable to start AR. Try My Room Photo.')}
   }
-  return <div className="text-xs">{available?<><button className="rounded-lg border p-2 font-semibold" onClick={launch}>View tile in AR</button> Aim at a flat surface and tap to place or move a 3 × 3 sample. {message}</>: 'AR needs a compatible WebXR phone. You can also try My Room Photo.'}</div>
+  return <div className="text-xs">{available?<><button className="rounded-lg border p-2 font-semibold" onClick={launch}>View tile in AR</button> <label className="ml-2"><input type="checkbox" checked={full} onChange={e=>setFull(e.target.checked)}/> Full measured surface</label><p>Aim at a flat surface, then tap its centre. Check alignment and occlusion.</p> {message}</>: 'AR needs a compatible WebXR phone. You can also try My Room Photo.'}</div>
 }
