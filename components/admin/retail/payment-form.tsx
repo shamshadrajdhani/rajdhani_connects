@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useTransition } from 'react'
+import { useRef, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { Check, Loader2 } from 'lucide-react'
 import { recordPaymentAction } from '@/app/admin/(panel)/retail-actions'
@@ -23,6 +23,7 @@ export function PaymentForm({
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [saving, start] = useTransition()
+  const key = useRef('')
   const total = invoices.reduce((sum, inv) => sum + inv.balanceAmount, 0)
 
   function submit() {
@@ -32,12 +33,15 @@ export function PaymentForm({
       setError('राशि लिखें')
       return
     }
+    // The key is kept until the payment is recorded, so a retry after a lost connection posts once.
+    key.current ||= crypto.randomUUID()
     start(async () => {
-      const result = await recordPaymentAction({ customerId, invoiceId: invoiceId || null, amount, method, note })
+      const result = await recordPaymentAction({ customerId, invoiceId: invoiceId || null, amount, method, note, idempotencyKey: key.current }).catch(() => ({ ok: false as const, error: 'इंटरनेट नहीं है। फिर दबाएं, पैसा दो बार नहीं चढ़ेगा' }))
       if (!result.ok) {
         setError(result.error)
         return
       }
+      key.current = ''
       setMessage(`${formatINR(Number(result.appliedPaise) / 100)} जमा दर्ज हो गया`)
       setAmount('')
       setNote('')

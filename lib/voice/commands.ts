@@ -376,7 +376,22 @@ export type ShopCommand =
   | { type: 'price'; productId: number; variantId: number | null; say: string }
   | { type: 'choose_product'; productIds: string[]; say: string }
   | { type: 'outstanding'; customerId: number; say: string }
+  /** These two change records, so the caller must show them and wait for a confirming tap. */
+  | { type: 'stock_change'; productId: number; variantId: number | null; mode: 'add' | 'remove'; quantity: number; unit: PricingUnit; say: string }
+  | { type: 'record_payment'; customerId: number; amount: number; say: string }
+  | { type: 'report'; question: ReportQuestion; period: 'today' | 'week' | 'month' | 'year'; say: string }
   | { type: 'unknown'; say: string }
+
+export type ReportQuestion = 'sales' | 'received' | 'outstanding' | 'low_stock' | 'top_product' | 'profit'
+
+const REPORT_RULES: { question: ReportQuestion; phrases: string[] }[] = [
+  { question: 'profit', phrases: ['मुनाफा', 'मुनाफ़ा', 'फायदा', 'प्रॉफिट', 'profit'] },
+  { question: 'top_product', phrases: ['सबसे ज्यादा', 'सबसे ज़्यादा', 'कौन सी टाइल बिकी', 'क्या बिका'] },
+  { question: 'low_stock', phrases: ['खत्म', 'ख़त्म', 'कम स्टॉक', 'स्टॉक कम', 'कमी'] },
+  { question: 'received', phrases: ['पैसा आया', 'पैसे आए', 'पैसे मिले', 'पैसा मिला', 'कितना जमा', 'कितने जमा', 'जमा हुए'] },
+  { question: 'outstanding', phrases: ['कुल बाकी', 'कुल उधार', 'कितना उधार', 'कितना बाकी', 'किस किस का पैसा', 'किसका पैसा', 'कितना लेना'] },
+  { question: 'sales', phrases: ['बिक्री', 'कितना बिका', 'सेल', 'sale', 'sales'] },
+]
 
 const NAV_RULES: { href: string; label: string; phrases: string[] }[] = [
   { href: '/admin/estimator', label: 'मकान का हिसाब', phrases: ['मकान का हिसाब', 'मकान का हिसाब लगाओ', 'घर का हिसाब', 'एस्टीमेट', 'अनुमान', 'मकान'] },
@@ -409,6 +424,40 @@ export function parseShopCommand(raw: string, ctx: BillParserContext): ShopComma
   }
 
   const customer = matchCustomers(query, ctx.customers)
+  const amounts = numbers.filter((n) => n.value > 0 && n.value < 100_000_000 && !dims.indices.has(n.start))
+  if (customer.confident && amounts.length > 0 && hasAny(query, ['जमा', 'दिए', 'दिया', 'मिले', 'मिला', 'भुगतान', 'payment'])) {
+    return { type: 'record_payment', customerId: customer.confident.id, amount: amounts[0].value, say: `${customer.confident.name} से ${amounts[0].value} रुपये मिले। सही है तो हरा बटन दबाएं` }
+  }
+
+  const removing = hasAny(query, ['घटा', 'घटाओ', 'घटा दो', 'निकालो', 'निकाल दो', 'टूट', 'टूटा', 'टूटे', 'टूटी', 'खराब'])
+  const adding = hasAny(query, ['आया', 'आए', 'आई', 'आयी', 'जोड', 'जोडो', 'जोड दो', 'चढाओ', 'चढा दो'])
+  if ((removing || adding) && amounts.length > 0) {
+    const quantity = pickQuantity(numbers, unitHit, dims.indices)
+    const match = matchProducts(productQueryFromTokens(tokens, classified, numbers, dims.indices, unitHit, new Set()), ctx.products, dims.dimsMm)
+    if (match.confident && quantity) {
+      const p = match.confident
+      return {
+        type: 'stock_change', productId: p.id, variantId: p.variantId ?? null, mode: removing ? 'remove' : 'add', quantity, unit: unitHit?.unit ?? p.pricingUnit,
+        say: `${p.hindiName || p.name} ${quantity} ${removing ? 'घटाना' : 'जोड़ना'} है। सही है तो हरा बटन दबाएं`,
+      }
+    }
+    return { type: 'unknown', say: match.candidates.length > 0 ? 'एक जैसे कई सामान हैं, पूरा नाम बोलिए' : 'कौन सा सामान? नाम और मात्रा फिर से बोलिए' }
+  }
+
+  if (!customer.confident) {
+    const report = REPORT_RULES.find((rule) => hasAny(query, rule.phrases))
+    if (report) {
+      if (hasAny(query, ['कल', 'परसों'])) return { type: 'unknown', say: 'आज, हफ्ता, महीना या साल पूछिए' }
+      const period = hasAny(query, ['हफ्ता', 'हफ्ते', 'week']) ? 'week' : hasAny(query, ['महीना', 'महीने', 'month']) ? 'month' : hasAny(query, ['साल', 'year']) ? 'year' : 'today'
+      return { type: 'report', question: report.question, period, say: 'देख रहे हैं' }
+    }
+  }
+
+  if (hasAny(query, ['स्टॉक', 'stock'])) {
+    const match = matchProducts(productQueryFromTokens(tokens, classified, numbers, dims.indices, unitHit, new Set()), ctx.products, dims.dimsMm)
+    if (match.confident) return { type: 'price', productId: match.confident.id, variantId: match.confident.variantId ?? null, say: '' }
+  }
+
   if (customer.confident && hasAny(query, ['बाकी', 'बकाया', 'उधार', 'कितना पैसा', 'कितने पैसे', 'हिसाब', 'खाता', 'लेना', 'देना'])) {
     return { type: 'outstanding', customerId: customer.confident.id, say: `${customer.confident.name} का खाता खोल रहे हैं` }
   }

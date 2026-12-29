@@ -320,6 +320,7 @@ export function EstimatorWorkspace({
       <SectionCard className="bg-lux-canvas">
         <div className="flex flex-col gap-3">
           <VoiceButton
+            review
             onTranscript={(text) => {
               setHeard(text)
               applyParsed(text)

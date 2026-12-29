@@ -4,7 +4,10 @@ import { ArrowLeft, Calculator, ChevronRight } from 'lucide-react'
 import { formatINR } from '@/lib/retail/money'
 import { billingUnitsFor } from '@/lib/retail/units'
 import { UNIT_LABELS } from '@/lib/retail/types'
-import { movementLabel, getProduct, listCategories, listStockMovements, listVariants } from '@/lib/server/retail-products'
+import { ListenButton } from '@/components/admin/retail/speak-report'
+import { productSpeech } from '@/components/admin/retail/product-card'
+import { ProductPhotos } from '@/components/admin/retail/product-photos'
+import { movementLabel, getProduct, listCategories, listProductImages, listStockMovements, listVariants } from '@/lib/server/retail-products'
 import { ProductForm } from '@/components/admin/retail/product-form'
 import { VariantManager } from '@/components/admin/retail/variant-manager'
 import { StockForm } from '@/components/admin/retail/stock-form'
@@ -16,7 +19,7 @@ export default async function ProductItemPage({ params }: { params: Promise<{ id
   if (!Number.isInteger(productId) || productId <= 0) notFound()
   const product = await getProduct(productId)
   if (!product) notFound()
-  const [categories, variants, movements] = await Promise.all([listCategories(), listVariants(productId), listStockMovements(productId, 12)])
+  const [photos, categories, variants, movements] = await Promise.all([listProductImages(productId), listCategories(), listVariants(productId), listStockMovements(productId, 12)])
   const unit = UNIT_LABELS[product.pricingUnit]
   const spec = { pricingUnit: product.pricingUnit, piecesPerBox: product.piecesPerBox, coveragePerBoxSqft: product.coveragePerBoxSqft, tileWidthMm: product.tileWidthMm, tileHeightMm: product.tileHeightMm }
 
@@ -38,7 +41,10 @@ export default async function ProductItemPage({ params }: { params: Promise<{ id
         </div>
         <div className="flex min-w-0 flex-1 flex-col gap-2">
           <p className="text-[12px] font-bold uppercase tracking-[0.12em] text-lux-gold">{product.brand || product.categoryName}</p>
-          <h1 className="text-balance text-3xl font-extrabold tracking-tight text-lux-ink">{product.hindiName || product.name}</h1>
+          <div className="flex items-center justify-between gap-3">
+            <h1 className="text-balance text-3xl font-extrabold tracking-tight text-lux-ink">{product.hindiName || product.name}</h1>
+            <ListenButton text={productSpeech(product)} />
+          </div>
           <p className="text-[14px] text-lux-muted">{product.name}</p>
           <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-2">
             <p className="text-[30px] font-extrabold leading-none tabular-nums tracking-tight text-lux-ink">{formatINR(product.sellingPrice)}</p>
@@ -63,6 +69,10 @@ export default async function ProductItemPage({ params }: { params: Promise<{ id
         <ProductForm categories={categories} initial={product} />
 
         <div className="flex min-w-0 flex-col gap-5">
+          <SectionCard title="फोटो">
+            <ProductPhotos productId={product.id} name={product.hindiName || product.name} mainUrl={product.imageUrl} urls={photos} />
+          </SectionCard>
+
           <SectionCard id="stock" title="स्टॉक" subtitle="नया माल आए या गिनती ठीक करनी हो">
             <StockForm productId={product.id} currentStock={product.stockQty} unitOptions={billingUnitsFor(spec)} />
           </SectionCard>

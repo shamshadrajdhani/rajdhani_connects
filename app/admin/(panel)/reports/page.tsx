@@ -3,6 +3,9 @@ import { SpeakReport } from '@/components/admin/retail/speak-report'
 import { SectionCard } from '@/components/admin/retail/form-ui'
 import { formatINR } from '@/lib/retail/money'
 import { PAYMENT_METHOD_LABELS, isPaymentMethod } from '@/lib/retail/types'
+import { ShopVoice } from '@/components/admin/retail/shop-voice'
+import { listCustomers } from '@/lib/server/customers'
+import { listSellableProducts } from '@/lib/server/retail-products'
 import { getSalesReport } from '@/lib/server/retail-reports'
 import type { ReportPeriod } from '@/lib/server/retail-settings'
 import { cn } from '@/lib/utils'
@@ -24,7 +27,7 @@ const rupeesHindi = (paise: number) => {
 export default async function ReportsPage({ searchParams }: { searchParams: Promise<{ period?: string }> }) {
   const { period } = await searchParams
   const active: ReportPeriod = period === 'week' || period === 'month' || period === 'year' ? period : 'today'
-  const report = await getSalesReport(active)
+  const [report, products, customers] = await Promise.all([getSalesReport(active), listSellableProducts(), listCustomers()])
   const periodLabel = PERIODS.find((p) => p.value === active)?.label ?? 'आज'
   const topMax = Math.max(1, ...report.topProducts.map((p) => p.amountPaise))
   const catMax = Math.max(1, ...report.categorySales.map((c) => c.amountPaise))
@@ -46,6 +49,8 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
         </div>
         <SpeakReport text={spoken} />
       </header>
+
+      <ShopVoice products={products} customers={customers.map((c) => ({ id: c.id, name: c.name, mobile: c.mobile }))} examples={['इस महीने कितना मुनाफ़ा हुआ?', 'आज कितने पैसे मिले?', 'सबसे ज़्यादा क्या बिका?', 'कुल कितना उधार है?']} />
 
       <nav aria-label="समय चुनें" className="flex gap-1.5 self-start rounded-full border border-lux-line bg-lux-card p-1.5">
         {PERIODS.map((p) => (

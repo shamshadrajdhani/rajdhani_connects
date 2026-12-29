@@ -1,5 +1,5 @@
 import { notFound } from 'next/navigation'
-import { PageHeader } from '@/components/admin/ui'
+import { RewardsNav, rewardHindi } from '@/components/admin/rewards/rewards-nav'
 import { OverviewTab } from '@/components/admin/rewards/overview-tab'
 import { RulesTab } from '@/components/admin/rewards/rules-tab'
 import { ActivitiesTab } from '@/components/admin/rewards/activities-tab'
@@ -30,8 +30,14 @@ export default async function RewardsSectionPage({
 
   return (
     <>
-      <PageHeader eyebrow={isOverview ? undefined : 'Rewards Engine'} title={isOverview ? 'Rewards Engine' : section.label} description={section.description} />
+      <header>
+        <h1 className="text-balance text-3xl font-extrabold tracking-tight text-lux-ink">{isOverview ? 'ठेकेदारों के इनाम' : rewardHindi(section.slug)}</h1>
+        <p className="mt-1 text-[14px] text-lux-muted">{isOverview ? 'Rewards Engine' : section.label}</p>
+      </header>
+      <RewardsNav current={section.slug} />
 
+      {/* Presentation only: bigger touch targets around the existing, unchanged reward tools. */}
+      <div className="flex min-w-0 flex-col gap-6 [&_a[aria-current]]:min-h-12 [&_button]:min-h-12 [&_button]:text-[15px] [&_input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=file])]:min-h-12 [&_nav_a]:inline-flex [&_nav_a]:min-h-12 [&_nav_a]:items-center [&_select]:min-h-12 [&_td]:py-3.5 [&_td]:text-[15px]">
       {section.slug === 'overview' && <OverviewTab />}
       {section.slug === 'rules' && <RulesTab />}
       {section.slug === 'activities' && <ActivitiesTab status={sp.status} q={sp.q} />}
@@ -46,6 +52,7 @@ export default async function RewardsSectionPage({
       {section.slug === 'notifications' && <NotificationsTab />}
       {section.slug === 'reports' && <ReportsTab report={sp.report} />}
       {section.slug === 'configuration' && <AppContentTab section="configuration" />}
+      </div>
     </>
   )
 }

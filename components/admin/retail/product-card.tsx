@@ -2,6 +2,7 @@ import Link from 'next/link'
 import { ImageIcon, Package, Plus } from 'lucide-react'
 import { formatINR } from '@/lib/retail/money'
 import { UNIT_LABELS, type RetailProduct } from '@/lib/retail/types'
+import { ListenButton } from './speak-report'
 
 export function ProductThumbnail({ src, alt, className }: { src?: string | null; alt: string; className?: string }) {
   if (!src) {
@@ -12,6 +13,15 @@ export function ProductThumbnail({ src, alt, className }: { src?: string | null;
     )
   }
   return <img src={src} alt={alt} loading="lazy" className={`bg-lux-canvas object-cover ${className ?? 'aspect-[4/3] w-full rounded-2xl'}`} />
+}
+
+export function productSpeech(product: RetailProduct): string {
+  const unit = UNIT_LABELS[product.pricingUnit].hi
+  return [
+    `${product.hindiName || product.name}। भाव ${product.sellingPrice} रुपये प्रति ${unit}।`,
+    product.piecesPerBox ? `एक बॉक्स में ${product.piecesPerBox} नग।` : '',
+    product.stockQty > 0 ? `स्टॉक में ${product.stockQty} ${unit}।` : 'स्टॉक खत्म है।',
+  ].filter(Boolean).join(' ')
 }
 
 /** Photo-first product card with the facts a shop owner needs before billing. */
@@ -35,7 +45,7 @@ export function ProductCard({ product }: { product: RetailProduct }) {
           >
             {stockOut ? 'स्टॉक खत्म' : stockLow ? 'स्टॉक कम' : `स्टॉक ${product.stockQty}`}
           </span>
-          {product.variantCount && product.variantCount > 1 ? (
+          {product.variantCount ? (
             <span className="absolute right-3 top-3 rounded-full bg-lux-ink/90 px-3 py-1 text-[12px] font-bold text-white">{product.variantCount} तरह</span>
           ) : null}
         </div>
@@ -64,6 +74,7 @@ export function ProductCard({ product }: { product: RetailProduct }) {
         <Link href={`/admin/products/item/${product.id}#stock`} className="inline-flex min-h-12 flex-1 items-center justify-center gap-1.5 rounded-2xl border border-lux-line bg-lux-card px-4 text-[15px] font-bold text-lux-ink hover:bg-lux-gold-soft">
           <Package className="size-4" aria-hidden="true" /> स्टॉक
         </Link>
+        <ListenButton text={productSpeech(product)} />
       </div>
     </article>
   )

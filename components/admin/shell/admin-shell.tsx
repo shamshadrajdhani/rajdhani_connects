@@ -5,8 +5,10 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import {
   BarChart3, Bell, BookOpen, Calculator, ChevronDown, ClipboardList, Crown, Gift, HardHat, House, LayoutDashboard, LogOut, Menu, Package, PackageCheck, PanelLeftClose, PanelLeftOpen, ScrollText, Search,
-  Settings2, ShoppingCart, Smartphone, Trophy, UserCog, UserRound, Users, Wallet, Warehouse,
+  Settings2, ShoppingCart, Smartphone, Trophy, UserCog, UserRound, Users, Volume2, Wallet, Warehouse,
 } from 'lucide-react'
+import { adminHelpFor } from '@/lib/admin-help'
+import { speakHindi } from '@/lib/voice/use-speech'
 import { Toaster } from '@/components/ui/sonner'
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -196,6 +198,7 @@ export function AdminShell({
   useIosStatusBarFix()
   const [open, setOpen] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
+  const help = adminHelpFor(usePathname())
 
   useEffect(() => {
     setCollapsed(window.localStorage.getItem(COLLAPSE_KEY) === '1')
@@ -263,6 +266,11 @@ export function AdminShell({
           </form>
 
           <div className="ml-auto flex shrink-0 items-center gap-2">
+            {help ? (
+              <button type="button" onClick={() => speakHindi(help)} aria-label="यह पेज क्या है, सुनें" className="flex size-12 items-center justify-center rounded-full bg-lux-gold-bright text-lux-ink">
+                <Volume2 className="size-6" aria-hidden="true" />
+              </button>
+            ) : null}
             <Link
               href="/admin/contractors"
               className="flex size-11 items-center justify-center rounded-full border border-lux-line bg-lux-card md:hidden"

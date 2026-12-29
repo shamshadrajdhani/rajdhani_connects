@@ -3,7 +3,9 @@ import { ChevronDown, PackagePlus, TriangleAlert } from 'lucide-react'
 import { StockForm } from '@/components/admin/retail/stock-form'
 import { formatIstDateTime } from '@/lib/retail/dates'
 import { UNIT_LABELS } from '@/lib/retail/types'
-import { listInventory, listStockMovements, movementLabel, type InventoryRow } from '@/lib/server/retail-products'
+import { ShopVoice } from '@/components/admin/retail/shop-voice'
+import { listCustomers } from '@/lib/server/customers'
+import { listSellableProducts, listInventory, listStockMovements, movementLabel, type InventoryRow } from '@/lib/server/retail-products'
 import { cn } from '@/lib/utils'
 
 export const metadata = { title: 'स्टॉक — Rajdhani Admin' }
@@ -51,7 +53,7 @@ function StockRow({ row }: { row: InventoryRow }) {
 export default async function InventoryPage({ searchParams }: { searchParams: Promise<{ filter?: string }> }) {
   const { filter } = await searchParams
   const activeFilter = filter === 'low' || filter === 'out' ? filter : 'all'
-  const [inventory, movements] = await Promise.all([listInventory(), listStockMovements(undefined, 40)])
+  const [inventory, movements, products, customers] = await Promise.all([listInventory(), listStockMovements(undefined, 40), listSellableProducts(), listCustomers()])
   const counts = {
     all: inventory.length,
     low: inventory.filter((r) => r.status === 'low').length,
@@ -71,6 +73,8 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
           <PackagePlus className="size-4" aria-hidden="true" /> नया माल जोड़ें
         </Link>
       </header>
+
+      <ShopVoice products={products} customers={customers.map((c) => ({ id: c.id, name: c.name, mobile: c.mobile }))} examples={['क्या खत्म हो गया?', ...products.slice(0, 1).flatMap((p) => [`${p.hindiName || p.name} का स्टॉक बताओ`])]} />
 
       <nav aria-label="स्टॉक छाँटें" className="flex gap-1.5 self-start rounded-full border border-lux-line bg-lux-card p-1.5">
         {FILTERS.map((f) => (

@@ -27,3 +27,11 @@ export function SpeakReport({ text, label = 'रिपोर्ट सुना�
     </button>
   )
 }
+
+export function ListenButton({ text }: { text: string }) {
+  return (
+    <button type="button" onClick={() => speakHindi(text)} aria-label="सुनें" className="inline-flex size-12 shrink-0 items-center justify-center rounded-2xl bg-lux-gold-soft text-lux-ink">
+      <Volume2 className="size-6" aria-hidden="true" />
+    </button>
+  )
+}

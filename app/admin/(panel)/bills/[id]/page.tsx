@@ -70,7 +70,7 @@ export default async function BillDetailPage({ params }: { params: Promise<{ id:
             यह बिल रद्द हो चुका है{invoice.cancelReason ? ` — ${invoice.cancelReason}` : ''}{invoice.cancelledAt ? ` (${formatIstDateTime(invoice.cancelledAt)})` : ''}। स्टॉक वापस जुड़ गया है।
           </p>
         ) : null}
-        <BillActions invoiceId={invoice.id} invoiceNumber={invoice.invoiceNumber} status={invoice.status} shareText={shareText} whatsappPhone={invoice.customerMobile} />
+        <BillActions invoiceId={invoice.id} invoiceNumber={invoice.invoiceNumber} status={invoice.status} shareText={shareText} whatsappPhone={invoice.customerMobile} returnable={invoice.items.map((it) => ({ id: it.id, name: it.productName, unit: unitLabel(it.pricingUnit), left: Math.round((it.pricingQty - it.returnedQty) * 1000) / 1000 })).filter((it) => it.left > 0)} />
       </div>
 
       <article className="print-area mx-auto w-full max-w-3xl rounded-[28px] border border-lux-line bg-white p-5 text-lux-ink shadow-[0_1px_2px_rgba(24,24,27,0.04)] sm:p-8">
@@ -82,12 +82,12 @@ export default async function BillDetailPage({ params }: { params: Promise<{ id:
               {settings.shopAddress ? <p className="max-w-xs text-[13px] leading-snug text-lux-muted">{settings.shopAddress}</p> : null}
               <p className="text-[13px] font-semibold text-lux-muted">
                 {settings.shopPhone ? `फोन: ${settings.shopPhone}` : ''}
-                {settings.shopGstin ? ` · GSTIN: ${settings.shopGstin}` : ''}
+                {settings.shopGstin && invoice.taxAmount > 0 ? ` · GSTIN: ${settings.shopGstin}` : ''}
               </p>
             </div>
           </div>
           <div className="text-left sm:text-right">
-            <p className="text-[12px] font-bold uppercase tracking-[0.2em] text-lux-gold">बिल / INVOICE</p>
+            <p className="text-[12px] font-bold uppercase tracking-[0.2em] text-lux-gold">{invoice.taxAmount > 0 ? 'टैक्स बिल / TAX INVOICE' : 'बिल / INVOICE'}</p>
             <p className="text-[20px] font-extrabold tabular-nums">{invoice.invoiceNumber}</p>
             <p className="text-[13px] text-lux-muted">{formatIstDate(invoice.createdAt)}</p>
             {invoice.status === 'cancelled' ? <p className="mt-1 inline-block rounded-md border-2 border-rose-600 px-2 py-0.5 text-[14px] font-black uppercase tracking-widest text-rose-600">रद्द / CANCELLED</p> : null}
@@ -122,6 +122,8 @@ export default async function BillDetailPage({ params }: { params: Promise<{ id:
                   <span className="block font-bold">{item.productName}</span>
                   <span className="block text-[12px] text-lux-muted">
                     {[item.brand, item.categoryName, item.sizeLabel].filter(Boolean).join(' · ')}
+                    {invoice.taxAmount > 0 && item.taxRate > 0 ? ` · GST ${item.taxRate}%` : ''}
+                    {item.returnedQty > 0 ? ` · वापस ${item.returnedQty} ${unitLabel(item.pricingUnit)}` : ''}
                   </span>
                 </td>
                 <td className="py-2.5 px-2 text-right tabular-nums">
@@ -147,6 +149,7 @@ export default async function BillDetailPage({ params }: { params: Promise<{ id:
               <dt className="text-[16px] font-extrabold">कुल बिल</dt>
               <dd className="text-[26px] font-extrabold tabular-nums">{formatINR(invoice.totalAmount)}</dd>
             </div>
+            {invoice.returnedAmount > 0 ? <div className="flex justify-between"><dt className="text-lux-muted">वापस आया सामान</dt><dd className="tabular-nums font-semibold">− {formatINR(invoice.returnedAmount)}</dd></div> : null}
             <div className="flex justify-between"><dt className="text-lux-muted">जमा हुए</dt><dd className="tabular-nums font-semibold">{formatINR(invoice.receivedAmount)}</dd></div>
             <div className="flex justify-between rounded-lg bg-lux-canvas px-2 py-1.5"><dt className="font-extrabold">बाकी</dt><dd className="tabular-nums font-extrabold">{formatINR(invoice.balanceAmount)}</dd></div>
           </dl>
@@ -157,6 +160,23 @@ export default async function BillDetailPage({ params }: { params: Promise<{ id:
           {settings.invoiceFooter}
         </footer>
       </article>
+
+      {invoice.returns.length > 0 ? (
+        <section className="mx-auto w-full max-w-3xl rounded-[28px] border border-lux-line bg-lux-card p-4 print:hidden sm:p-5">
+          <h2 className="mb-3 text-[17px] font-bold text-lux-ink">वापसी (क्रेडिट नोट)</h2>
+          <ul className="flex flex-col divide-y divide-lux-line">
+            {invoice.returns.map((r) => (
+              <li key={r.id} className="flex items-center gap-3 py-2.5">
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[14.5px] font-bold text-lux-ink">{r.creditNoteNumber}</span>
+                  <span className="block text-[12px] text-lux-muted">{formatIstDate(r.createdAt)} · {r.reason}{r.refundAmount > 0 ? ` · लौटाए ${formatINR(r.refundAmount)}` : ''}</span>
+                </span>
+                <span className="text-[15px] font-extrabold tabular-nums text-lux-rose">− {formatINR(r.totalAmount)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       {invoice.payments.length > 0 ? (
         <section className="mx-auto w-full max-w-3xl rounded-[28px] border border-lux-line bg-lux-card p-4 print:hidden sm:p-5">

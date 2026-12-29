@@ -6,6 +6,7 @@ import { Loader2, Save, UserPlus } from 'lucide-react'
 import { saveCustomerAction } from '@/app/admin/(panel)/retail-actions'
 import type { CustomerRecord } from '@/lib/retail/types'
 import { goldBtn, inputCls } from './form-ui'
+import { VoiceButton } from './voice-button'
 
 export function CustomerForm({ initial }: { initial?: Pick<CustomerRecord, 'id' | 'name' | 'mobile' | 'address' | 'notes'> | null }) {
   const router = useRouter()
@@ -37,6 +38,17 @@ export function CustomerForm({ initial }: { initial?: Pick<CustomerRecord, 'id' 
 
   return (
     <div className="flex flex-col gap-3">
+      <VoiceButton
+        compact
+        label="नाम और मोबाइल बोलिए"
+        onTranscript={(text) => {
+          // A phone number is often heard in groups, such as "98765 43210".
+          const digits = text.replace(/[०-९]/g, (d) => String('०१२३४५६७८९'.indexOf(d))).replace(/(\d)[\s-]+(?=\d)/g, '$1').match(/\d{10}/)?.[0]
+          if (digits) setMobile(digits)
+          const spoken = text.replace(/[\d०-९][\d०-९\s-]*/g, ' ').replace(/(^|\s)(मोबाइल|नंबर|नाम|है|का|और)(?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim()
+          if (spoken) setName(spoken)
+        }}
+      />
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <label className="flex flex-col gap-1.5">
           <span className="text-[14px] font-bold text-lux-ink">ग्राहक का नाम</span>

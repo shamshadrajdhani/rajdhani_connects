@@ -1,18 +1,13 @@
 'use client'
 
-import { useCallback, useMemo, useState } from 'react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
 import {
   BarChart3, Calculator, Gift, HardHat, House, Package, ScrollText, Users, Wallet, Warehouse,
   type LucideIcon,
 } from 'lucide-react'
 import { formatINR } from '@/lib/retail/money'
-import { sellableKey } from '@/lib/retail/estimate'
-import { UNIT_LABELS, type CustomerRecord, type RetailProduct } from '@/lib/retail/types'
-import { parseShopCommand } from '@/lib/voice/commands'
-import { speakHindi } from '@/lib/voice/use-speech'
-import { VoiceButton } from './voice-button'
+import { type CustomerRecord, type RetailProduct } from '@/lib/retail/types'
+import { ShopVoice } from './shop-voice'
 
 interface Tile {
   href: string
@@ -35,7 +30,7 @@ const TILES: Tile[] = [
   { href: '/admin/reports', hi: 'रिपोर्ट', en: 'Reports', icon: BarChart3 },
 ]
 
-const EXAMPLES = ['नया बिल बनाओ', 'आज की बिक्री दिखाओ', 'टाइल्स का स्टॉक दिखाओ', 'मकान का हिसाब लगाओ', 'व्हाइट मार्बल का भाव बताओ']
+const EXAMPLES = ['नया बिल बनाओ', 'आज की बिक्री दिखाओ', 'क्या खत्म हो गया?', 'मकान का हिसाब लगाओ', 'व्हाइट मार्बल का भाव बताओ']
 
 export function ShopHome({
   adminName,
@@ -58,56 +53,6 @@ export function ShopHome({
   customers: Pick<CustomerRecord, 'id' | 'name' | 'mobile'>[]
   recentBills: { id: number; invoiceNumber: string; customerName: string | null; totalAmount: number; paymentStatus: string }[]
 }) {
-  const router = useRouter()
-  const [heard, setHeard] = useState('')
-  const [answer, setAnswer] = useState('')
-  const [choices, setChoices] = useState<RetailProduct[]>([])
-
-  const context = useMemo(() => ({ products, customers }), [products, customers])
-
-  const speakPrice = useCallback((product: RetailProduct) => {
-    const price = Number.isInteger(product.sellingPrice) ? String(product.sellingPrice) : product.sellingPrice.toFixed(2)
-    const line = `${product.hindiName || product.name} का भाव ${price} रुपये प्रति ${UNIT_LABELS[product.pricingUnit].hi} है। स्टॉक ${product.stockQty} है।`
-    setAnswer(line)
-    speakHindi(line)
-  }, [])
-
-  const handleTranscript = useCallback(
-    (transcript: string) => {
-      setHeard(transcript)
-      setChoices([])
-      const command = parseShopCommand(transcript, context)
-      if (command.type === 'navigate') {
-        speakHindi(command.say)
-        setAnswer(command.say)
-        router.push(command.href)
-        return
-      }
-      if (command.type === 'price') {
-        const key = command.variantId ? `${command.productId}:${command.variantId}` : String(command.productId)
-        const product = products.find((p) => sellableKey(p) === key)
-        if (product) speakPrice(product)
-        return
-      }
-      if (command.type === 'choose_product') {
-        const picked = products.filter((p) => command.productIds.includes(sellableKey(p)))
-        setChoices(picked)
-        setAnswer(command.say)
-        speakHindi(command.say)
-        return
-      }
-      if (command.type === 'outstanding') {
-        speakHindi(command.say)
-        setAnswer(command.say)
-        router.push(`/admin/customers/${command.customerId}`)
-        return
-      }
-      setAnswer(command.say)
-      speakHindi(command.say)
-    },
-    [context, products, router, speakPrice],
-  )
-
   const firstName = adminName.split(' ')[0] || adminName
 
   return (
@@ -134,51 +79,7 @@ export function ShopHome({
         />
       </section>
 
-      <section aria-label="आवाज़ से काम" className="rounded-[28px] border border-lux-line bg-lux-card p-3 shadow-[0_1px_2px_rgba(24,24,27,0.04),0_14px_34px_-26px_rgba(24,24,27,0.35)] sm:p-4">
-        <VoiceButton onTranscript={handleTranscript} label="दबाकर बोलिए — क्या करना है?" hint="जैसे: नया बिल बनाओ, आज की बिक्री दिखाओ" />
-        <div className="no-scrollbar mt-3 flex gap-2 overflow-x-auto pb-0.5" aria-label="उदाहरण">
-          {EXAMPLES.map((example) => (
-            <button
-              key={example}
-              type="button"
-              onClick={() => handleTranscript(example)}
-              className="min-h-10 shrink-0 whitespace-nowrap rounded-full border border-lux-line bg-lux-canvas px-4 text-[13px] font-semibold text-lux-ink/80 transition-colors hover:border-lux-gold/50 hover:bg-lux-gold-soft"
-            >
-              {example}
-            </button>
-          ))}
-        </div>
-        {heard || answer ? (
-          <div aria-live="polite" className="mt-3 flex flex-col gap-1 rounded-2xl bg-lux-canvas px-4 py-3 text-[14px]">
-            {heard ? <p className="text-lux-muted"><span className="font-bold text-lux-ink">आपने कहा:</span> {heard}</p> : null}
-            {answer && answer !== heard ? <p className="font-semibold text-lux-ink">{answer}</p> : null}
-          </div>
-        ) : null}
-        {choices.length > 0 ? (
-          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3" role="group" aria-label="सही सामान चुनें">
-            {choices.map((product) => (
-              <button
-                key={sellableKey(product)}
-                type="button"
-                onClick={() => {
-                  setChoices([])
-                  speakPrice(product)
-                }}
-                className="flex min-h-16 items-center gap-3 rounded-2xl border border-lux-line bg-lux-card p-2 text-left transition-colors hover:border-lux-gold"
-              >
-                <ProductThumb src={product.imageUrl || product.categoryImage} alt="" />
-                <span className="min-w-0 flex-1">
-                  <span className="line-clamp-2 text-[14px] font-bold leading-snug text-lux-ink">{product.hindiName || product.name}</span>
-                  <span className="block text-[12.5px] text-lux-muted">{formatINR(product.sellingPrice)}</span>
-                </span>
-              </button>
-            ))}
-          </div>
-        ) : null}
-        <p className="mt-2 px-2 text-[11.5px] leading-relaxed text-lux-muted">
-          आवाज़ पहचानने के लिए फ़ोन या ब्राउज़र की स्पीच सेवा इस्तेमाल हो सकती है। रिकॉर्डिंग सेव नहीं होती, माइक सिर्फ़ एक बार सुनता है।
-        </p>
-      </section>
+      <ShopVoice products={products} customers={customers} examples={EXAMPLES} />
 
       <section aria-label="मुख्य काम" className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         {TILES.map((tile) => (
@@ -271,15 +172,4 @@ function SummaryCard({ label, value, sub, tone, href }: { label: string; value: 
   ) : (
     <div className={shell}>{body}</div>
   )
-}
-
-function ProductThumb({ src, alt }: { src?: string | null; alt: string }) {
-  if (!src) {
-    return (
-      <span className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-lux-canvas text-lux-muted" aria-hidden="true">
-        <Package className="size-5" />
-      </span>
-    )
-  }
-  return <img src={src} alt={alt} className="size-12 shrink-0 rounded-xl border border-lux-line object-cover" loading="lazy" />
 }

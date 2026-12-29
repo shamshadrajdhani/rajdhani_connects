@@ -1,6 +1,6 @@
 import Link from 'next/link'
 import { Calculator, Search } from 'lucide-react'
-import { listInvoices } from '@/lib/server/billing'
+import { listBillDrafts, listInvoices } from '@/lib/server/billing'
 import { formatINR } from '@/lib/retail/money'
 import { formatIstDate } from '@/lib/retail/dates'
 import { cn } from '@/lib/utils'
@@ -15,7 +15,7 @@ const STATUS_LINKS = [
 
 export default async function BillsPage({ searchParams }: { searchParams: Promise<{ q?: string; status?: string }> }) {
   const { q, status } = await searchParams
-  const invoices = await listInvoices({ search: q, status: status === 'final' || status === 'cancelled' ? status : undefined, limit: 200 })
+  const [invoices, drafts] = await Promise.all([listInvoices({ search: q, status: status === 'final' || status === 'cancelled' ? status : undefined, limit: 200 }), listBillDrafts()])
   const total = invoices.filter((i) => i.status === 'final').reduce((sum, i) => sum + i.totalAmount, 0)
   const pending = invoices.filter((i) => i.status === 'final').reduce((sum, i) => sum + i.balanceAmount, 0)
 
@@ -31,6 +31,22 @@ export default async function BillsPage({ searchParams }: { searchParams: Promis
           <Calculator className="size-5" aria-hidden="true" /> नया बिल
         </Link>
       </header>
+
+      {drafts.length > 0 && !q && !status ? (
+        <section aria-labelledby="drafts-heading" className="rounded-[28px] bg-lux-amber-soft p-4">
+          <h2 id="drafts-heading" className="mb-3 text-[17px] font-extrabold text-lux-ink">अधूरे बिल</h2>
+          <ul className="flex flex-col gap-2">
+            {drafts.map((d) => (
+              <li key={d.draftKey}>
+                <Link href={`/admin/billing?draft=${encodeURIComponent(d.draftKey)}`} className="flex min-h-14 items-center justify-between gap-3 rounded-2xl bg-lux-card px-4 text-[16px] font-bold text-lux-ink">
+                  <span className="min-w-0 truncate">{d.customerName || 'बिना नाम'} <span className="text-[13px] font-semibold text-lux-muted">{d.itemCount} सामान</span></span>
+                  <span className="shrink-0 text-lux-violet">आगे बनाएं</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       <form role="search" action="/admin/bills" className="flex flex-col gap-3 sm:flex-row sm:items-center">
         <div className="relative flex-1">

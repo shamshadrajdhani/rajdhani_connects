@@ -7,11 +7,11 @@ import { DeliveryPhotoUpload } from './delivery-photo-upload'
 import { cn } from '@/lib/utils'
 
 const FILTERS = [
-  { value: '', label: 'All' },
-  { value: 'new', label: 'New' },
-  { value: 'confirmed', label: 'Confirmed' },
-  { value: 'delivered', label: 'Delivered' },
-  { value: 'deleted', label: 'Deleted' },
+  { value: '', label: 'सभी' },
+  { value: 'new', label: 'नई माँग' },
+  { value: 'confirmed', label: 'मंज़ूर' },
+  { value: 'delivered', label: 'दे दिया' },
+  { value: 'deleted', label: 'हटाया' },
 ]
 
 type Claim = Awaited<ReturnType<typeof listRedemptions>>[number]
@@ -58,8 +58,7 @@ function ClaimCard({ claim: r }: { claim: Claim }) {
       {group === 'new' ? (
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border p-4">
           <p className="text-sm text-ink">
-            <span className="font-semibold">{r.contractor_name}</span> wants to claim{' '}
-            <span className="font-semibold">{r.gift_name}</span>
+            <span className="font-semibold">{r.contractor_name}</span> को <span className="font-semibold">{r.gift_name}</span> चाहिए
           </p>
           <div className="flex gap-2">
             <ClaimQuickButton id={r.id} step="confirm" />

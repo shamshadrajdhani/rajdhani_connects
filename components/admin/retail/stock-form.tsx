@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useTransition } from 'react'
+import { useRef, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { Loader2, PackagePlus, Save } from 'lucide-react'
 import { adjustStockAction } from '@/app/admin/(panel)/retail-actions'
@@ -32,6 +32,7 @@ export function StockForm({
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [saving, start] = useTransition()
+  const key = useRef('')
 
   function submit() {
     setError(null)
@@ -40,12 +41,14 @@ export function StockForm({
       setError('पहले मात्रा लिखें')
       return
     }
+    key.current ||= crypto.randomUUID()
     start(async () => {
-      const result = await adjustStockAction({ productId, variantId, quantity, unit, mode, note })
+      const result = await adjustStockAction({ productId, variantId, quantity, unit, mode, note, idempotencyKey: key.current }).catch(() => ({ ok: false as const, error: 'इंटरनेट नहीं है। फिर दबाएं, स्टॉक दो बार नहीं बदलेगा' }))
       if (!result.ok) {
         setError(result.error)
         return
       }
+      key.current = ''
       setMessage(`स्टॉक अपडेट हो गया — अब ${result.newStock} ${UNIT_LABELS[unit].hi}`)
       setQuantity('')
       setNote('')

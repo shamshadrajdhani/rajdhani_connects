@@ -5,6 +5,8 @@ import { useRouter } from 'next/navigation'
 import { Loader2, MessageCircle, Printer, XCircle } from 'lucide-react'
 import { cancelInvoiceAction } from '@/app/admin/(panel)/retail-actions'
 import { dangerBtn, inputCls, primaryBtn, secondaryBtn } from './form-ui'
+import { printAs, whatsappLink } from './print-actions'
+import { ReturnForm, type ReturnableItem } from './return-form'
 
 export function BillActions({
   invoiceId,
@@ -12,7 +14,9 @@ export function BillActions({
   status,
   shareText,
   whatsappPhone,
+  returnable,
 }: {
+  returnable: ReturnableItem[]
   invoiceId: number
   invoiceNumber: string
   status: 'final' | 'cancelled'
@@ -26,8 +30,7 @@ export function BillActions({
   const [message, setMessage] = useState<string | null>(null)
   const [saving, start] = useTransition()
 
-  const digits = (whatsappPhone ?? '').replace(/\D/g, '')
-  const waHref = `https://wa.me/${digits.length === 10 ? `91${digits}` : digits}?text=${encodeURIComponent(shareText)}`
+  const waHref = whatsappLink(whatsappPhone, shareText)
 
   function cancelInvoice() {
     setError(null)
@@ -47,19 +50,23 @@ export function BillActions({
   return (
     <div className="flex flex-col gap-3 print:hidden">
       <div className="flex flex-wrap gap-2">
-        <button type="button" onClick={() => window.print()} className={primaryBtn + ' flex-1 sm:flex-none'}>
+        <button type="button" onClick={() => printAs('a4')} className={primaryBtn + ' flex-1 sm:flex-none'}>
           <Printer className="size-5" aria-hidden="true" /> प्रिंट / PDF
+        </button>
+        <button type="button" onClick={() => printAs('thermal')} className={secondaryBtn + ' flex-1 sm:flex-none'}>
+          <Printer className="size-5" aria-hidden="true" /> छोटी रसीद
         </button>
         <a href={waHref} target="_blank" rel="noopener noreferrer" className={secondaryBtn + ' flex-1 sm:flex-none'}>
           <MessageCircle className="size-5" aria-hidden="true" /> WhatsApp पर भेजें
         </a>
+        {status === 'final' && returnable.length > 0 ? <ReturnForm invoiceId={invoiceId} items={returnable} /> : null}
         {status === 'final' ? (
           <button type="button" onClick={() => setCancelling((v) => !v)} className={dangerBtn}>
             <XCircle className="size-5" aria-hidden="true" /> बिल रद्द करें
           </button>
         ) : null}
       </div>
-      <p className="text-[12px] leading-relaxed text-lux-muted">WhatsApp खुलने पर भेजने का बटन आप खुद दबाएं — बिल अपने आप नहीं भेजा जाता। प्रिंट विंडो में A4 या थर्मल रसीद चुनें।</p>
+      <p className="text-[12px] leading-relaxed text-lux-muted">WhatsApp खुलने पर भेजने का बटन आप खुद दबाएं — बिल अपने आप नहीं भेजा जाता। PDF के लिए प्रिंट में “Save as PDF” चुनें।</p>
 
       {cancelling ? (
         <div className="flex flex-col gap-2 rounded-2xl border border-lux-rose/30 bg-lux-rose-soft/50 p-4">

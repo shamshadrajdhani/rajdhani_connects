@@ -20,6 +20,7 @@ import { cancelInvoice, createInvoice, deleteBillDraft, returnInvoiceItems, save
 import { convertProjectToInvoice, houseProjectInputSchema, saveHouseProject } from '@/lib/server/estimator'
 import { saveRetailSettings } from '@/lib/server/retail-settings'
 import { writeAudit } from '@/lib/server/audit'
+import { answerCustomerBalance, answerShopQuestion } from '@/lib/server/shop-answers'
 
 type ActionResult = ({ ok: true } & Record<string, unknown>) | { ok: false; error: string }
 
@@ -268,5 +269,23 @@ export async function saveSettingsAction(payload: unknown): Promise<ActionResult
     return { ok: true, count }
   } catch (error) {
     return fail(error, 'सेटिंग सेव नहीं हो सकी')
+  }
+}
+
+const shopQuestionSchema = z.union([
+  z.object({ customerId: z.number().int().positive() }),
+  z.object({ question: z.enum(['sales', 'received', 'outstanding', 'low_stock', 'top_product', 'profit']), period: z.enum(['today', 'week', 'month', 'year']) }),
+])
+
+/** Answers a spoken question about the shop. Reads only. */
+export async function askShopAction(payload: unknown): Promise<{ ok: true; say: string; href: string } | { ok: false; error: string }> {
+  await requireAdmin()
+  try {
+    const parsed = shopQuestionSchema.safeParse(payload)
+    if (!parsed.success) return { ok: false, error: 'सवाल समझ नहीं आया' }
+    const answer = 'customerId' in parsed.data ? await answerCustomerBalance(parsed.data.customerId) : await answerShopQuestion(parsed.data.question, parsed.data.period)
+    return answer ? { ok: true, ...answer } : { ok: false, error: 'ग्राहक नहीं मिला' }
+  } catch (error) {
+    return fail(error, 'हिसाब नहीं मिल सका, फिर कोशिश करें')
   }
 }

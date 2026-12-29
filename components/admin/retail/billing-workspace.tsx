@@ -4,13 +4,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Check, Loader2, Minus, Package, Plus, Search, Trash2, UserPlus, X } from 'lucide-react'
-import { createInvoiceAction, saveCustomerAction } from '@/app/admin/(panel)/retail-actions'
+import { createInvoiceAction, deleteBillDraftAction, saveBillDraftAction, saveCustomerAction } from '@/app/admin/(panel)/retail-actions'
 import { computeInvoiceTotals, formatINR } from '@/lib/retail/money'
 import { billingUnitsFor, computeLine } from '@/lib/retail/units'
-import { PAYMENT_METHOD_LABELS, UNIT_LABELS, type CategoryCard, type CustomerRecord, type PackSpec, type PaymentMethod, type PricingUnit, type RetailProduct } from '@/lib/retail/types'
+import { PAYMENT_METHOD_LABELS, UNIT_LABELS, isPaymentMethod, type CategoryCard, type CustomerRecord, type PackSpec, type PaymentMethod, type PricingUnit, type RetailProduct } from '@/lib/retail/types'
 import { sellableKey } from '@/lib/retail/estimate'
 import { parseBillingCommand, type BillingCommand } from '@/lib/voice/commands'
 import { speakHindi } from '@/lib/voice/use-speech'
+import { NumberPad } from './number-pad'
 import { VoiceButton } from './voice-button'
 import { SectionCard, inputCls, primaryBtn, selectCls } from './form-ui'
 
@@ -23,6 +24,8 @@ interface BillLine {
   hindiName: string | null
   imageUrl: string | null
   quantity: number
+  /** What was typed, so "2." and "2.50" survive while editing. */
+  quantityText: string
   unit: PricingUnit
   pricingUnit: PricingUnit
   rate: number
@@ -35,13 +38,23 @@ interface BillLine {
   error: string | null
 }
 
+export interface SavedDraft {
+  draftKey: string
+  customerId: number | null
+  items: { productId: number; variantId: number | null; quantity: number; unit: PricingUnit }[]
+  discount: { type: 'amount' | 'percent'; value: number } | null
+  received: number
+  paymentMethod: string
+  notes: string | null
+}
+
 type CustomerLite = Pick<CustomerRecord, 'id' | 'name' | 'mobile'>
 
 type PendingChoice =
   | { kind: 'product'; keys: string[]; quantity: number | null; unit: PricingUnit | null }
   | { kind: 'customer'; ids: number[] }
 
-function lineFrom(product: RetailProduct, quantity: number, unit: PricingUnit, taxEnabled: boolean, keySuffix: number): BillLine {
+function lineFrom(product: RetailProduct, quantity: number, unit: PricingUnit, defaultTaxRatePct: number | null, keySuffix: number): BillLine {
   const spec: PackSpec = {
     pricingUnit: product.pricingUnit,
     piecesPerBox: product.piecesPerBox,
@@ -50,7 +63,7 @@ function lineFrom(product: RetailProduct, quantity: number, unit: PricingUnit, t
     tileHeightMm: product.tileHeightMm,
   }
   const computed = computeLine(spec, product.sellingPrice, quantity, unit)
-  const taxRatePct = taxEnabled ? product.taxRatePct || 0 : 0
+  const taxRatePct = defaultTaxRatePct == null ? 0 : product.taxRatePct || defaultTaxRatePct
   return {
     key: `${sellableKey(product)}::${unit}::${keySuffix}`,
     productKey: sellableKey(product),
@@ -60,6 +73,7 @@ function lineFrom(product: RetailProduct, quantity: number, unit: PricingUnit, t
     hindiName: product.hindiName,
     imageUrl: product.imageUrl || product.categoryImage || null,
     quantity,
+    quantityText: String(quantity),
     unit,
     pricingUnit: product.pricingUnit,
     rate: product.sellingPrice,
@@ -73,16 +87,17 @@ function lineFrom(product: RetailProduct, quantity: number, unit: PricingUnit, t
   }
 }
 
-function recalc(line: BillLine, quantity: number, unit: PricingUnit): BillLine {
+function recalc(line: BillLine, quantity: number, unit: PricingUnit, quantityText = String(quantity)): BillLine {
   const computed = computeLine(line.spec, line.rate, quantity, unit)
   return {
     ...line,
     quantity,
+    quantityText,
     unit,
     amountPaise: computed.ok ? computed.amountPaise : 0,
     pieces: computed.ok ? computed.pieces : null,
     coverageSqft: computed.ok ? computed.coverageSqft : null,
-    error: computed.ok ? null : `${computed.reason} — इकाई बदलें`,
+    error: quantity <= 0 ? 'मात्रा भरें' : computed.ok ? (line.rate <= 0 ? 'इस प्रोडक्ट का भाव नहीं भरा है' : null) : `${computed.reason} — इकाई बदलें`,
   }
 }
 
@@ -90,27 +105,38 @@ export function BillingWorkspace({
   products,
   categories,
   customers: initialCustomers,
-  taxEnabled,
+  defaultTaxRatePct,
   initialProductId = null,
+  draft = null,
 }: {
   products: RetailProduct[]
   categories: Pick<CategoryCard, 'id' | 'slug' | 'name' | 'hindiName'>[]
   customers: CustomerLite[]
-  taxEnabled: boolean
+  /** Null when the shop does not charge GST. */
+  defaultTaxRatePct: number | null
   initialProductId?: number | null
+  draft?: SavedDraft | null
 }) {
   const router = useRouter()
+  const taxEnabled = defaultTaxRatePct != null
   // Parents that have variants are sold through the variant cards, so hide the plain parent.
   const sellable = useMemo(() => products.filter((p) => !(p.variantId == null && (p.variantCount ?? 0) > 0)), [products])
   const sellableByKey = useMemo(() => new Map(sellable.map((p) => [sellableKey(p), p])), [sellable])
 
   const [customerList, setCustomerList] = useState<CustomerLite[]>(initialCustomers)
-  const [customer, setCustomer] = useState<CustomerLite | null>(null)
-  const [lines, setLines] = useState<BillLine[]>([])
-  const [discount, setDiscount] = useState<{ type: 'amount' | 'percent'; value: string }>({ type: 'amount', value: '' })
-  const [received, setReceived] = useState('')
-  const [method, setMethod] = useState<PaymentMethod>('cash')
-  const [notes, setNotes] = useState('')
+  const [customer, setCustomer] = useState<CustomerLite | null>(() => initialCustomers.find((c) => c.id === draft?.customerId) ?? null)
+  const [lines, setLines] = useState<BillLine[]>(() =>
+    (draft?.items ?? []).flatMap((item, i) => {
+      const product = products.find((p) => p.id === item.productId && (p.variantId ?? null) === item.variantId)
+      return product ? [lineFrom(product, item.quantity, item.unit, defaultTaxRatePct, -1 - i)] : []
+    }),
+  )
+  const [discount, setDiscount] = useState<{ type: 'amount' | 'percent'; value: string }>(draft?.discount ? { type: draft.discount.type, value: String(draft.discount.value) } : { type: 'amount', value: '' })
+  const [received, setReceived] = useState(draft?.received ? String(draft.received) : '')
+  const [method, setMethod] = useState<PaymentMethod>(isPaymentMethod(draft?.paymentMethod) ? draft.paymentMethod : 'cash')
+  const [notes, setNotes] = useState(draft?.notes ?? '')
+  const [padOpen, setPadOpen] = useState(false)
+  const missingFromDraft = (draft?.items.length ?? 0) - (draft?.items.filter((i) => products.some((p) => p.id === i.productId && (p.variantId ?? null) === i.variantId)).length ?? 0)
   const [search, setSearch] = useState('')
   const [categoryFilter, setCategoryFilter] = useState<number | null>(null)
   const [activeLineKey, setActiveLineKey] = useState<string | null>(null)
@@ -130,8 +156,8 @@ export function BillingWorkspace({
   const initialized = useRef(false)
 
   useEffect(() => {
-    idempotencyKey.current = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `bill-${Date.now()}-${Math.random().toString(36).slice(2)}`
-  }, [])
+    idempotencyKey.current = draft?.draftKey ?? (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `bill-${Date.now()}-${Math.random().toString(36).slice(2)}`)
+  }, [draft?.draftKey])
 
   const say = useCallback((text: string) => {
     setReply(text)
@@ -145,7 +171,7 @@ export function BillingWorkspace({
         return
       }
       const suffix = ++keySeq.current
-      const fresh = lineFrom(product, quantity, unit, taxEnabled, suffix)
+      const fresh = lineFrom(product, quantity, unit, defaultTaxRatePct, suffix)
       if (fresh.error && fresh.amountPaise === 0) {
         setReply(fresh.error)
         speakHindi(fresh.error)
@@ -163,7 +189,7 @@ export function BillingWorkspace({
       })
       if (announce) say(`${product.hindiName || product.name} — ${quantity} ${UNIT_LABELS[unit].hi} जोड़ दिया`)
     },
-    [say, taxEnabled],
+    [defaultTaxRatePct, say],
   )
 
   const addByKey = useCallback(
@@ -352,30 +378,46 @@ export function BillingWorkspace({
       .finally(() => setSaving(false))
   }
 
-  function updateLine(key: string, quantity: number, unit: PricingUnit) {
-    setLines((prev) => prev.map((l) => (l.key === key ? recalc(l, quantity, unit) : l)))
+  function updateLine(key: string, quantity: number, unit: PricingUnit, text?: string) {
+    setLines((prev) => prev.map((l) => (l.key === key ? recalc(l, quantity, unit, text) : l)))
+  }
+
+  function typeQuantity(line: BillLine, text: string) {
+    if (!/^\d{0,8}\.?\d{0,3}$/.test(text)) return
+    updateLine(line.key, Number(text) || 0, line.unit, text)
+  }
+
+  function saveDraft() {
+    if (lines.length === 0) return setReply('पहले सामान जोड़ें')
+    if (lines.some((l) => l.quantity <= 0)) return setReply('हर सामान की मात्रा भरें')
+    setSaving(true)
+    setSubmitError(null)
+    void saveBillDraftAction({
+      draftKey: idempotencyKey.current,
+      customerId: customer?.id ?? null,
+      items: lines.map((l) => ({ productId: l.productId, variantId: l.variantId, quantity: l.quantity, unit: l.unit })),
+      discount: discountNumber > 0 ? { type: discount.type, value: discountNumber } : null,
+      received: receivedNumber,
+      paymentMethod: method,
+      notes: notes || null,
+    })
+      .then((result) => {
+        if (!result.ok) return setSubmitError(result.error)
+        speakHindi('अधूरा बिल रख लिया')
+        router.push('/admin/bills')
+      })
+      .catch(() => setSubmitError('इंटरनेट नहीं है। बिल यहीं है, फिर दबाएं'))
+      .finally(() => setSaving(false))
+  }
+
+  function discardDraft() {
+    if (!draft) return
+    setSaving(true)
+    void deleteBillDraftAction(draft.draftKey).then(() => router.push('/admin/bills')).finally(() => setSaving(false))
   }
 
   function removeLine(key: string) {
     setLines((prev) => prev.filter((l) => l.key !== key))
-  }
-
-  function pressKey(digit: string) {
-    const active = lines.find((l) => l.key === activeLineKey) ?? lines[lines.length - 1]
-    if (!active) {
-      setReply('पहले सामान चुनें, फिर नंबर दबाएं')
-      return
-    }
-    setActiveLineKey(active.key)
-    const current = String(active.quantity)
-    let nextStr = current
-    if (digit === 'C') nextStr = '0'
-    else if (digit === '⌫') nextStr = current.length > 1 ? current.slice(0, -1) : '0'
-    else if (digit === '.') nextStr = current.includes('.') ? current : `${current}.`
-    else nextStr = current === '0' ? digit : `${current}${digit}`
-    const value = Number(nextStr)
-    if (!Number.isFinite(value) || value > 10_000_000) return
-    updateLine(active.key, value, active.unit)
   }
 
   function finalize() {
@@ -392,6 +434,7 @@ export function BillingWorkspace({
       received: receivedNumber,
       paymentMethod: method,
       notes: notes || null,
+      expectedTotalPaise: totals.totalPaise,
     })
       .then((result) => {
         if (!result.ok) {
@@ -401,6 +444,11 @@ export function BillingWorkspace({
         }
         speakHindi(`बिल बन गया ${result.invoiceNumber}`)
         router.push(`/admin/bills/${result.id}`)
+      })
+      .catch(() => {
+        // Same key on retry, so a bill that did reach the server is not made twice.
+        setSubmitError('इंटरनेट नहीं है। फिर दबाएं, बिल दो बार नहीं बनेगा')
+        speakHindi('इंटरनेट नहीं है, फिर दबाएं')
       })
       .finally(() => setSaving(false))
   }
@@ -428,7 +476,8 @@ export function BillingWorkspace({
     <div className="flex flex-col gap-5">
       <header className="flex flex-col gap-1">
         <p className="text-[13px] font-bold uppercase tracking-[0.14em] text-lux-gold">नया बिल · Billing</p>
-        <h1 className="text-balance text-3xl font-extrabold tracking-tight text-lux-ink">बोलिए, बिल अपने आप बनेगा</h1>
+        <h1 className="text-balance text-3xl font-extrabold tracking-tight text-lux-ink">{draft ? 'अधूरा बिल' : 'बोलिए, बिल अपने आप बनेगा'}</h1>
+        {missingFromDraft > 0 ? <p role="alert" className="text-[14px] font-bold text-lux-rose">{missingFromDraft} सामान अब दुकान की सूची में नहीं है, इसलिए हट गया</p> : null}
       </header>
 
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
@@ -500,7 +549,7 @@ export function BillingWorkspace({
 
           {/* Voice */}
           <SectionCard className="border-lux-ink/10 bg-lux-canvas">
-            <VoiceButton onTranscript={(text) => handleCommand(parseBillingCommand(text, { products, customers: customerList }), text)} label="बोलकर सामान जोड़ें" hint="जैसे: रमेश ने सौ स्क्वायर फीट व्हाइट मार्बल लिया है" compact />
+            <VoiceButton review onTranscript={(text) => handleCommand(parseBillingCommand(text, { products, customers: customerList }), text)} label="बोलकर सामान जोड़ें" hint="जैसे: रमेश ने सौ स्क्वायर फीट व्हाइट मार्बल लिया है" compact />
             {heard || reply ? (
               <div aria-live="polite" className="mt-3 flex flex-col gap-1 rounded-2xl bg-lux-card px-4 py-3 text-[14px]">
                 {heard ? <p className="text-lux-muted"><span className="font-bold text-lux-ink">आपने कहा:</span> {heard}</p> : null}
@@ -610,12 +659,9 @@ export function BillingWorkspace({
                         <input
                           className="h-12 w-24 rounded-2xl border border-lux-line bg-lux-card px-3 text-center text-[18px] font-extrabold tabular-nums text-lux-ink focus:border-lux-violet focus:outline-none"
                           inputMode="decimal"
-                          value={line.quantity}
+                          value={line.quantityText}
                           aria-label="मात्रा"
-                          onChange={(e) => {
-                            const value = Number(e.target.value)
-                            if (Number.isFinite(value) && value >= 0) updateLine(line.key, value, line.unit)
-                          }}
+                          onChange={(e) => typeQuantity(line, e.target.value)}
                         />
                         <button type="button" onClick={() => updateLine(line.key, Math.round((line.quantity + 1) * 1000) / 1000, line.unit)} className="inline-flex size-12 items-center justify-center rounded-2xl border border-lux-line bg-lux-card text-lux-ink hover:bg-white" aria-label="मात्रा बढ़ाएं">
                           <Plus className="size-5" aria-hidden="true" />
@@ -631,6 +677,9 @@ export function BillingWorkspace({
                           ))}
                         </select>
                       </div>
+                      <button type="button" onClick={() => setPadOpen((v) => !(v && active))} aria-expanded={active && padOpen} className="mt-2 min-h-12 w-full rounded-2xl bg-lux-canvas text-[14.5px] font-bold text-lux-ink">{active && padOpen ? 'नंबर बंद करें' : 'नंबर दबाकर मात्रा'}</button>
+                      {active && padOpen ? <div className="mt-2"><NumberPad value={line.quantityText} onChange={(v) => typeQuantity(line, v)} /></div> : null}
+                      {line.quantity > 0 && line.unit === line.pricingUnit && line.quantity > line.stockQty ? <p className="mt-2 text-[13px] font-bold text-lux-amber">स्टॉक में सिर्फ {line.stockQty} है</p> : null}
                       {line.error ? <p role="alert" className="mt-2 text-[13px] font-bold text-lux-rose">{line.error}</p> : null}
                     </li>
                   )
@@ -729,23 +778,6 @@ export function BillingWorkspace({
             )}
           </SectionCard>
 
-          <SectionCard title="नंबर दबाकर मात्रा" subtitle="पहले सामान चुनें — फिर नंबर दबाएं">
-            <div className="grid grid-cols-3 gap-2">
-              {['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', '⌫'].map((key) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => pressKey(key)}
-                  className="min-h-14 rounded-2xl border border-lux-line bg-lux-card text-[22px] font-extrabold text-lux-ink transition-colors hover:bg-lux-gold-soft active:scale-[0.98]"
-                  aria-label={key === '⌫' ? 'पीछे' : key}
-                >
-                  {key}
-                </button>
-              ))}
-            </div>
-            <button type="button" onClick={() => pressKey('C')} className="mt-2 min-h-12 w-full rounded-2xl border border-lux-line bg-lux-canvas text-[15px] font-bold text-lux-muted hover:text-lux-ink">मात्रा साफ (0)</button>
-          </SectionCard>
-
           <div className="sticky bottom-3 z-10 rounded-[28px] border border-lux-line bg-lux-card p-4 shadow-[0_18px_44px_-24px_rgba(24,24,27,0.55)]">
             <div className="mb-3 flex items-end justify-between">
               <span className="text-[14px] font-bold text-lux-muted">कुल बिल</span>
@@ -764,6 +796,10 @@ export function BillingWorkspace({
             >
               बिल पक्का करें
             </button>
+            <div className="mt-2 flex gap-2">
+              <button type="button" onClick={saveDraft} disabled={saving || lines.length === 0} className="min-h-12 flex-1 rounded-2xl border border-lux-line text-[15px] font-bold text-lux-ink disabled:opacity-50">बाद के लिए रखें</button>
+              {draft ? <button type="button" onClick={discardDraft} disabled={saving} className="min-h-12 rounded-2xl px-4 text-[15px] font-bold text-lux-rose">हटाएं</button> : null}
+            </div>
           </div>
         </div>
       </div>

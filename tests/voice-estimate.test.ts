@@ -115,7 +115,7 @@ test('shop navigation commands from the brief', () => {
     return c.type === 'navigate' ? c.href : c.type
   }
   assert.equal(nav('नया बिल बनाओ'), '/admin/billing')
-  assert.equal(nav('आज की बिक्री दिखाओ'), '/admin/reports')
+  assert.equal(nav('आज की बिक्री दिखाओ'), 'report')
   assert.equal(nav('टाइल्स का स्टॉक दिखाओ'), '/admin/inventory')
   assert.equal(nav('मकान का हिसाब लगाओ'), '/admin/estimator')
   assert.equal(nav('पुराने बिल दिखाओ'), '/admin/bills')
@@ -239,4 +239,23 @@ test('estimate consolidation adds adhesive and grout and totals the cost', () =>
   assert.equal(grout.quantity, Math.ceil(144 * groutKgPerSqftFor(products[1], DEFAULT_ESTIMATE_CONFIG) + 80 * 0.035))
   assert.equal(result.totals.totalCostPaise, 720000 + 680000 + adhesive.amountPaise)
   assert.ok(result.warnings.length > 0)
+})
+
+test('shop voice: questions are answered, changes to stock or money are only proposed', () => {
+  const type = (text: string) => parseShopCommand(text, ctx)
+  assert.deepEqual(type('आज की बिक्री दिखाओ'), { type: 'report', question: 'sales', period: 'today', say: 'देख रहे हैं' })
+  const profit = type('इस महीने कितना मुनाफ़ा हुआ?')
+  assert.ok(profit.type === 'report' && profit.question === 'profit' && profit.period === 'month')
+  const low = type('क्या खत्म हो गया?')
+  assert.ok(low.type === 'report' && low.question === 'low_stock')
+  const add = type('टाइल एडहेसिव के बीस बैग आए')
+  assert.ok(add.type === 'stock_change' && add.productId === 3 && add.mode === 'add' && add.quantity === 20 && add.unit === 'bag')
+  const broke = type('आइवरी फ्लोर टाइल के दो बॉक्स टूट गए')
+  assert.ok(broke.type === 'stock_change' && broke.productId === 2 && broke.mode === 'remove' && broke.quantity === 2)
+  const paid = type('रमेश ने पाँच हजार जमा किए')
+  assert.ok(paid.type === 'record_payment' && paid.customerId === 11 && paid.amount === 5000)
+  assert.equal(type('रमेश का कितना बाकी है').type, 'outstanding')
+  // An unclear product is never guessed.
+  assert.equal(type('मार्बल दस आया').type, 'unknown')
+  assert.equal(type('कल की बिक्री').type, 'unknown')
 })

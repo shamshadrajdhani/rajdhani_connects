@@ -4,13 +4,17 @@ import { ArrowLeft, Package, Plus } from 'lucide-react'
 import { listCategories, listProducts } from '@/lib/server/retail-products'
 import { ProductCard } from '@/components/admin/retail/product-card'
 
-export default async function ProductCategoryPage({ params }: { params: Promise<{ slug: string }> }) {
-  const { slug } = await params
+export default async function ProductCategoryPage({ params, searchParams }: { params: Promise<{ slug: string }>; searchParams: Promise<{ type?: string }> }) {
+  const [{ slug }, { type }] = await Promise.all([params, searchParams])
   const categories = await listCategories()
   const category = categories.find((c) => c.slug === slug)
   if (!category) notFound()
   const products = await listProducts({ categoryId: category.id, includeInactive: true })
-  const visible = products.filter((p) => p.status === 'active')
+  const active = products.filter((p) => p.status === 'active')
+  // Subcategories are the ones the shop has actually typed on its products.
+  const types = [...new Set(active.map((p) => p.subcategory?.trim()).filter((t): t is string => Boolean(t)))].sort((a, b) => a.localeCompare(b))
+  const visible = type ? active.filter((p) => p.subcategory?.trim() === type) : active
+  const here = `/admin/products/category/${slug}`
 
   return (
     <div className="flex flex-col gap-5">
@@ -19,7 +23,8 @@ export default async function ProductCategoryPage({ params }: { params: Promise<
           <ArrowLeft className="size-4" aria-hidden="true" /> सभी श्रेणियाँ
         </Link>
         <span aria-hidden="true">/</span>
-        <span className="text-lux-ink">{category.hindiName || category.name}</span>
+        {type ? <Link href={here} className="inline-flex min-h-10 items-center rounded-full px-2 hover:bg-lux-gold-soft">{category.hindiName || category.name}</Link> : <span className="text-lux-ink">{category.hindiName || category.name}</span>}
+        {type ? <><span aria-hidden="true">/</span><span className="text-lux-ink">{type}</span></> : null}
       </nav>
 
       <header className="flex flex-col gap-3 rounded-[28px] border border-lux-line bg-lux-card p-4 sm:flex-row sm:items-center sm:p-5">
@@ -38,6 +43,21 @@ export default async function ProductCategoryPage({ params }: { params: Promise<
           <Plus className="size-5" aria-hidden="true" /> इस श्रेणी में नया प्रोडक्ट
         </Link>
       </header>
+
+      {types.length > 1 && !type ? (
+        <section aria-label="किस्में" className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {types.map((t) => {
+            const items = active.filter((p) => p.subcategory?.trim() === t)
+            const photo = items.find((p) => p.imageUrl)?.imageUrl
+            return (
+              <Link key={t} href={`${here}?type=${encodeURIComponent(t)}`} className="overflow-hidden rounded-[22px] border border-lux-line bg-lux-card hover:border-lux-gold">
+                {photo ? <img src={photo} alt="" loading="lazy" className="aspect-[4/3] w-full object-cover" /> : <span className="flex aspect-[4/3] items-center justify-center bg-lux-canvas text-lux-gold"><Package className="size-8" aria-hidden="true" /></span>}
+                <span className="block p-3 text-[16px] font-extrabold text-lux-ink">{t} <span className="text-[13px] font-semibold text-lux-muted">{items.length}</span></span>
+              </Link>
+            )
+          })}
+        </section>
+      ) : null}
 
       {visible.length === 0 ? (
         <div className="flex flex-col items-center gap-3 rounded-[28px] border border-dashed border-lux-line bg-lux-card px-6 py-12 text-center">
