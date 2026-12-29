@@ -4,7 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import {
-  BarChart3, Bell, Calculator, ChevronDown, ClipboardList, Gift, HardHat, House, LayoutDashboard, LogOut, Menu, Mic, MoreHorizontal, Package,
+  BarChart3, Bell, Calculator, ChevronDown, ClipboardList, Gift, HardHat, House, LayoutDashboard, LayoutGrid, LogOut, Menu, Mic, Package,
   PackageCheck, PanelLeftClose, PanelLeftOpen, ScrollText, Search, Settings2, ShoppingCart, Smartphone, Trophy, UserCog, UserRound, Users, Volume2,
   Wallet, Warehouse, type LucideIcon,
 } from 'lucide-react'
@@ -68,10 +68,10 @@ function navGroups(rewardAlerts: number): { title: string; items: NavItem[] }[] 
 }
 
 const BOTTOM_TABS: NavItem[] = [
-  { href: '/admin/dashboard', icon: LayoutDashboard, label: 'होम', hint: 'Home' },
-  { href: '/admin/billing', icon: Calculator, label: 'बिल', hint: 'Billing' },
-  { href: '/admin/products', icon: Package, label: 'सामान', hint: 'Products' },
-  { href: '/admin/accounts', icon: Wallet, label: 'हिसाब', hint: 'Accounts' },
+  { href: '/admin/dashboard', icon: House, label: 'होम', hint: 'Home' },
+  { href: '/admin/accounts', icon: Wallet, label: 'खाते', hint: 'Accounts' },
+  { href: CONTRACTOR_BASE, icon: HardHat, label: 'ठेकेदार', hint: 'Contractors' },
+  { href: '/admin/all', icon: LayoutGrid, label: 'सारे काम', hint: 'All features' },
 ]
 
 function NavLink({ item, active, collapsed, onNavigate }: { item: NavItem; active: boolean; collapsed?: boolean; onNavigate?: () => void }) {
@@ -141,45 +141,10 @@ function Brand({ brand, logoUrl }: { brand: string; logoUrl?: string }) {
   )
 }
 
-function BottomBar({ onMore }: { onMore: () => void }) {
-  const pathname = usePathname()
-  return (
-    <nav
-      aria-label="मुख्य काम"
-      className="fixed inset-x-0 bottom-0 z-30 border-t border-rc-line bg-rc-card pb-[env(safe-area-inset-bottom)] lg:hidden"
-    >
-      <div className="mx-auto flex h-16 max-w-lg items-stretch">
-        {BOTTOM_TABS.map((tab) => {
-          const active = isUnder(pathname, tab.href)
-          return (
-            <Link
-              key={tab.href}
-              href={tab.href}
-              aria-current={active ? 'page' : undefined}
-              className={cn('flex flex-1 flex-col items-center justify-center gap-1 text-[13px] font-bold', active ? 'text-rc-primary' : 'text-rc-muted')}
-            >
-              <span className={cn('flex h-7 w-12 items-center justify-center rounded-full', active && 'bg-rc-accent-soft')}>
-                <tab.icon className="size-5" aria-hidden="true" />
-              </span>
-              {tab.label}
-            </Link>
-          )
-        })}
-        <button type="button" onClick={onMore} className="flex flex-1 flex-col items-center justify-center gap-1 text-[13px] font-bold text-rc-muted">
-          <span className="flex h-7 w-12 items-center justify-center rounded-full">
-            <MoreHorizontal className="size-5" aria-hidden="true" />
-          </span>
-          और
-        </button>
-      </div>
-    </nav>
-  )
-}
-
 /** Presses the page's main microphone, or opens the shop's voice helper on the dashboard. */
-function VoiceFab() {
+export function useOpenVoice() {
   const router = useRouter()
-  const talk = () => {
+  return () => {
     const mic = document.querySelector<HTMLButtonElement>('[data-voice-primary]')
     if (mic) {
       mic.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -188,15 +153,56 @@ function VoiceFab() {
       router.push('/admin/dashboard#voice')
     }
   }
+}
+
+function BottomTab({ tab, active }: { tab: NavItem; active: boolean }) {
   return (
-    <button
-      type="button"
-      onClick={talk}
-      aria-label="बोलकर काम करें"
-      className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] right-4 z-30 flex size-16 items-center justify-center rounded-full bg-rc-primary text-rc-accent shadow-lg ring-4 ring-rc-bg focus-visible:outline-4 focus-visible:outline-rc-accent lg:bottom-8 lg:right-8"
+    <Link
+      href={tab.href}
+      aria-current={active ? 'page' : undefined}
+      className={cn(
+        'flex min-h-14 flex-1 flex-col items-center justify-center gap-1 rounded-2xl text-[13px] font-bold focus-visible:outline-2 focus-visible:outline-rc-secondary',
+        active ? 'text-rc-primary' : 'text-rc-muted',
+      )}
     >
-      <Mic className="size-7" aria-hidden="true" />
-    </button>
+      <span className={cn('flex h-8 w-14 items-center justify-center rounded-full transition-colors', active && 'bg-rc-accent-soft')}>
+        <tab.icon className="size-6" strokeWidth={active ? 2.4 : 2} aria-hidden="true" />
+      </span>
+      {tab.label}
+      {active ? <span className="sr-only"> (खुला है)</span> : null}
+    </Link>
+  )
+}
+
+function BottomBar() {
+  const pathname = usePathname()
+  const openVoice = useOpenVoice()
+  const [left, right] = [BOTTOM_TABS.slice(0, 2), BOTTOM_TABS.slice(2)]
+  return (
+    <nav
+      aria-label="मुख्य काम"
+      className="fixed inset-x-0 bottom-0 z-30 border-t border-rc-line bg-rc-card/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_30px_-18px_rgba(28,32,84,0.35)] backdrop-blur-xl lg:hidden"
+    >
+      <div className="mx-auto flex h-[72px] max-w-lg items-center gap-1 px-2">
+        {left.map((tab) => (
+          <BottomTab key={tab.href} tab={tab} active={isUnder(pathname, tab.href)} />
+        ))}
+        <div className="flex flex-1 flex-col items-center">
+          <button
+            type="button"
+            onClick={openVoice}
+            aria-label="बोलें — आवाज़ से काम करें"
+            className="-mt-8 flex size-[68px] items-center justify-center rounded-full bg-rc-primary text-rc-accent shadow-[0_12px_28px_-10px_rgba(28,32,84,0.7)] ring-[6px] ring-rc-bg transition-transform active:scale-95 focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-rc-secondary"
+          >
+            <Mic className="size-8" aria-hidden="true" />
+          </button>
+          <span className="mt-1 text-[13px] font-bold text-rc-primary" aria-hidden="true">बोलें</span>
+        </div>
+        {right.map((tab) => (
+          <BottomTab key={tab.href} tab={tab} active={isUnder(pathname, tab.href)} />
+        ))}
+      </div>
+    </nav>
   )
 }
 
@@ -405,8 +411,7 @@ export function AdminShell({
         </main>
       </div>
 
-      <BottomBar onMore={() => setOpen(true)} />
-      <VoiceFab />
+      <BottomBar />
 
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent side="left" className="w-[300px] max-w-[85vw] border-0 bg-rc-card p-0" showCloseButton={false}>

@@ -42,19 +42,22 @@
   --color-lux-rose: var(--lux-rose);
   --color-lux-rose-soft: var(--lux-rose-soft);
 
-  /* Admin shell chrome (header, sidebar, bottom bar). Fixed Heritage Emerald on every admin route. */
-  --color-rc-primary: #192822;
-  --color-rc-secondary: #29463a;
-  --color-rc-accent: #c5a46d;
-  --color-rc-accent-ink: #7d5f2c;
-  --color-rc-accent-soft: #f2eadb;
-  --color-rc-bg: #f6f3ed;
+  /* Admin shell chrome (header, sidebar, bottom bar). Fixed Midnight Indigo on every admin route.
+     Only the admin shell uses rc-*, so the contractor app is never affected. */
+  --color-rc-primary: #1c2054;
+  --color-rc-secondary: #25265f;
+  --color-rc-accent: #f3e3c5;
+  --color-rc-accent-ink: #25265f;
+  --color-rc-accent-soft: #e9eaf6;
+  --color-rc-bg: #f3f3f8;
   --color-rc-card: #ffffff;
-  --color-rc-ink: #18221d;
-  --color-rc-muted: #5b655f;
-  --color-rc-line: #e7e1d5;
-  --color-rc-error: #b42318;
-  --color-rc-success: #26734d;
+  --color-rc-ink: #20234b;
+  --color-rc-muted: #676977;
+  --color-rc-line: #e2e3ee;
+  --color-rc-error: #b42346;
+  --color-rc-error-soft: #f4dde2;
+  --color-rc-warn-soft: #f7e7d1;
+  --color-rc-success: #24835a;
 
   --color-ring: var(--ring);
   --color-input: var(--input);
@@ -174,58 +177,58 @@
   --radius: 1rem;
 }
 
-/* Heritage Emerald for the shop screens. The admin shell adds .admin-heritage on every admin route
+/* Midnight Indigo for the shop screens. The admin shell adds .admin-heritage on every admin route
    except /admin/contractors, so the protected Contractor Management screens never receive it.
    :root:has() also reaches dialogs and sheets portalled to <body>. */
 :root:has(.admin-heritage) {
-  --lux-canvas: #f6f3ed;
+  --lux-canvas: #f3f3f8;
   --lux-card: #ffffff;
-  --lux-ink: #192822;
-  --lux-muted: #5b655f;
-  --lux-line: #e7e1d5;
-  --lux-gold: #7d5f2c;
-  --lux-gold-bright: #c5a46d;
-  --lux-gold-soft: #f2eadb;
-  --lux-violet: #29463a;
-  --lux-violet-strong: #192822;
-  --lux-violet-soft: #e3ece6;
-  --lux-green: #26734d;
-  --lux-green-soft: #e2efe7;
-  --lux-amber: #8f5410;
-  --lux-amber-soft: #f8ecd7;
-  --lux-rose: #b42318;
-  --lux-rose-soft: #fbe8e6;
+  --lux-ink: #20234b;
+  --lux-muted: #676977;
+  --lux-line: #e2e3ee;
+  --lux-gold: #25265f;
+  --lux-gold-bright: #f3e3c5;
+  --lux-gold-soft: #e9eaf6;
+  --lux-violet: #25265f;
+  --lux-violet-strong: #1c2054;
+  --lux-violet-soft: #e9eaf6;
+  --lux-green: #24835a;
+  --lux-green-soft: #e1f1e8;
+  --lux-amber: #8a5212;
+  --lux-amber-soft: #f7e7d1;
+  --lux-rose: #b42346;
+  --lux-rose-soft: #f4dde2;
 
-  --navy: #192822;
-  --navy-2: #29463a;
-  --navy-active: #29463a;
-  --brand: #29463a;
-  --brand-strong: #192822;
-  --lavender: #e3ece6;
-  --app-bg: #f6f3ed;
-  --ink: #18221d;
-  --ink-muted: #5b655f;
-  --gold-soft: #f2eadb;
-  --gold: #c5a46d;
-  --gold-strong: #7d5f2c;
-  --success: #26734d;
-  --danger: #b42318;
-  --background: #f6f3ed;
-  --foreground: #18221d;
-  --card-foreground: #18221d;
-  --popover-foreground: #18221d;
-  --primary: #192822;
+  --navy: #1c2054;
+  --navy-2: #25265f;
+  --navy-active: #25265f;
+  --brand: #25265f;
+  --brand-strong: #1c2054;
+  --lavender: #e9eaf6;
+  --app-bg: #f3f3f8;
+  --ink: #20234b;
+  --ink-muted: #676977;
+  --gold-soft: #f3e3c5;
+  --gold: #f3e3c5;
+  --gold-strong: #25265f;
+  --success: #24835a;
+  --danger: #b42346;
+  --background: #f3f3f8;
+  --foreground: #20234b;
+  --card-foreground: #20234b;
+  --popover-foreground: #20234b;
+  --primary: #25265f;
   --primary-foreground: #ffffff;
-  --secondary: #e3ece6;
-  --secondary-foreground: #192822;
-  --muted: #efeae1;
-  --muted-foreground: #5b655f;
-  --accent: #f2eadb;
-  --accent-foreground: #18221d;
-  --destructive: #b42318;
-  --border: #e7e1d5;
-  --input: #ddd5c6;
-  --ring: #29463a;
+  --secondary: #e9eaf6;
+  --secondary-foreground: #1c2054;
+  --muted: #ececf4;
+  --muted-foreground: #676977;
+  --accent: #e9eaf6;
+  --accent-foreground: #20234b;
+  --destructive: #b42346;
+  --border: #e2e3ee;
+  --input: #d6d7e6;
+  --ring: #25265f;
 }
 
 @utility shadow-soft {
