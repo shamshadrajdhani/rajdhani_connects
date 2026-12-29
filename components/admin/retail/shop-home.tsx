@@ -14,7 +14,6 @@ export function ShopHome({
   summary,
   products,
   customers,
-  recentBills,
 }: {
   adminName: string
   shopName: string
@@ -29,7 +28,6 @@ export function ShopHome({
   }
   products: RetailProduct[]
   customers: Pick<CustomerRecord, 'id' | 'name' | 'mobile'>[]
-  recentBills: { id: number; invoiceNumber: string; customerName: string | null; totalAmount: number; paymentStatus: string }[]
 }) {
   const stockIssues = summary.outOfStockCount + summary.lowStockCount
 
@@ -84,7 +82,7 @@ export function ShopHome({
 
         <Link
           href="/admin/billing"
-          className="group relative flex min-h-[188px] items-end overflow-hidden rounded-[28px] bg-lux-card shadow-[0_18px_40px_-26px_rgba(28,32,84,0.8)] transition-transform active:scale-[0.99] focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-lux-violet lg:min-h-full"
+          className="group relative flex min-h-28 items-end overflow-hidden rounded-[24px] bg-lux-card shadow-[0_18px_40px_-26px_rgba(28,32,84,0.8)] transition-transform active:scale-[0.99] focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-lux-violet lg:min-h-full"
         >
           <Image
             src="/images/admin/sell.png"
@@ -95,13 +93,13 @@ export function ShopHome({
             className="object-cover transition-transform duration-500 group-hover:scale-105"
           />
           <span className="absolute inset-0 bg-lux-violet-strong/55" aria-hidden="true" />
-          <span className="relative flex w-full items-center justify-between gap-3 p-5 text-lux-card">
+          <span className="relative flex w-full items-center justify-between gap-3 px-5 py-4 text-lux-card">
             <span>
-              <span className="block text-[30px] font-extrabold leading-tight">सामान बेचें</span>
-              <span className="block text-[17px] font-semibold opacity-90">बिल बनाएं</span>
+              <span className="block text-[24px] font-extrabold leading-tight">सामान बेचें</span>
+              <span className="block text-[15px] font-semibold opacity-90">बिल बनाएं</span>
             </span>
-            <span className="flex size-14 shrink-0 items-center justify-center rounded-full bg-lux-gold-bright text-lux-violet-strong" aria-hidden="true">
-              <ArrowRight className="size-7" />
+            <span className="flex size-12 shrink-0 items-center justify-center rounded-full bg-lux-gold-bright text-lux-violet-strong" aria-hidden="true">
+              <ArrowRight className="size-6" />
             </span>
           </span>
         </Link>
@@ -129,41 +127,8 @@ export function ShopHome({
           <ArrowRight className="size-5" aria-hidden="true" />
         </Link>
       ) : null}
-
-      <section aria-labelledby="recent-bills-heading" className="rounded-[28px] border border-lux-line bg-lux-card p-4 sm:p-5">
-        <div className="mb-2 flex items-center justify-between gap-3">
-          <h2 id="recent-bills-heading" className="text-[19px] font-extrabold text-lux-ink">पिछले बिल</h2>
-          <Link href="/admin/bills" className="inline-flex min-h-12 items-center rounded-full px-3 text-[15px] font-bold text-lux-violet hover:bg-lux-violet-soft">सभी बिल</Link>
-        </div>
-        {recentBills.length === 0 ? (
-          <p className="rounded-2xl border border-dashed border-lux-line px-5 py-6 text-center text-[15px] text-lux-muted">अभी कोई बिल नहीं बना</p>
-        ) : (
-          <ul className="flex flex-col divide-y divide-lux-line">
-            {recentBills.map((bill) => (
-              <li key={bill.id}>
-                <Link href={`/admin/bills/${bill.id}`} className="flex min-h-16 items-center gap-3 rounded-2xl px-1 transition-colors hover:bg-lux-canvas">
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[16px] font-bold text-lux-ink">{bill.customerName || 'सामान्य ग्राहक'}</span>
-                    <span className="block text-[13px] text-lux-muted">{bill.invoiceNumber}</span>
-                  </span>
-                  <span className="text-right">
-                    <span className="block text-[16px] font-extrabold tabular-nums text-lux-ink">{formatINR(bill.totalAmount)}</span>
-                    <PaymentStatus status={bill.paymentStatus} />
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
     </div>
   )
-}
-
-function PaymentStatus({ status }: { status: string }) {
-  if (status === 'paid') return <span className="inline-flex items-center gap-1 text-[12.5px] font-bold text-lux-green"><CheckCircle2 className="size-3.5" aria-hidden="true" />पूरा जमा</span>
-  if (status === 'partial') return <span className="inline-flex items-center gap-1 text-[12.5px] font-bold text-lux-amber"><AlertTriangle className="size-3.5" aria-hidden="true" />कुछ बाकी</span>
-  return <span className="inline-flex items-center gap-1 text-[12.5px] font-bold text-lux-rose"><AlertTriangle className="size-3.5" aria-hidden="true" />उधार</span>
 }
 
 function Money({ label, value, sub, href }: { label: string; value: string; sub?: string; href?: string }) {
