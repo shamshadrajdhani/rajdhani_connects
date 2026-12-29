@@ -52,9 +52,9 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
 
       <ShopVoice products={products} customers={customers.map((c) => ({ id: c.id, name: c.name, mobile: c.mobile }))} examples={['इस महीने कितना मुनाफ़ा हुआ?', 'आज कितने पैसे मिले?', 'सबसे ज़्यादा क्या बिका?', 'कुल कितना उधार है?']} />
 
-      <nav aria-label="समय चुनें" className="flex gap-1.5 self-start rounded-full border border-lux-line bg-lux-card p-1.5">
+      <nav aria-label="समय चुनें" className="grid w-full grid-cols-4 gap-1.5 rounded-[22px] border border-lux-line bg-lux-card p-1.5 sm:max-w-lg">
         {PERIODS.map((p) => (
-          <Link key={p.value} href={`/admin/reports?period=${p.value}`} aria-current={active === p.value ? 'page' : undefined} className={cn('inline-flex min-h-11 items-center rounded-full px-5 text-[14.5px] font-bold transition-colors', active === p.value ? 'bg-lux-ink text-white' : 'text-lux-muted hover:bg-lux-gold-soft hover:text-lux-ink')}>
+          <Link key={p.value} href={`/admin/reports?period=${p.value}`} aria-current={active === p.value ? 'page' : undefined} className={cn('inline-flex min-h-12 items-center justify-center rounded-2xl text-[16px] font-extrabold transition-colors focus-visible:outline-4 focus-visible:outline-lux-violet', active === p.value ? 'bg-lux-ink text-white' : 'text-lux-muted hover:bg-lux-gold-soft hover:text-lux-ink')}>
             {p.label}
           </Link>
         ))}

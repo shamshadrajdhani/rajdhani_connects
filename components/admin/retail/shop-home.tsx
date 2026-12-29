@@ -105,7 +105,7 @@ export function ShopHome({
           className="group relative flex min-h-[188px] items-end overflow-hidden rounded-[28px] bg-lux-card shadow-[0_18px_40px_-26px_rgba(28,32,84,0.8)] transition-transform active:scale-[0.99] focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-lux-violet lg:min-h-full"
         >
           <Image
-            src="/images/admin/sell.png"
+            src="/images/admin/sell.webp"
             alt=""
             fill
             priority

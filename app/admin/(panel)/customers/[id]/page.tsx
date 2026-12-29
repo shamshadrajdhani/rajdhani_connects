@@ -50,9 +50,11 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
 
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-5">
-          <SectionCard title="पैसे जमा करें" subtitle="ग्राहक से पैसे मिले हों तो यहाँ दर्ज करें">
-            <PaymentForm customerId={customer.id} invoices={unpaid} />
-          </SectionCard>
+          <div id="payment" className="scroll-mt-24">
+            <SectionCard title="पैसे जमा करें" subtitle="ग्राहक से पैसे मिले हों तो यहाँ दर्ज करें">
+              <PaymentForm customerId={customer.id} invoices={unpaid} />
+            </SectionCard>
+          </div>
 
           <SectionCard title="बिल" subtitle={`कुल ${invoices.length} बिल · पिछली खरीद`}>
             {invoices.length === 0 ? (

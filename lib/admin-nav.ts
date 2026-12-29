@@ -43,6 +43,18 @@ export const REWARD_SECTIONS: RewardSection[] = [
   { slug: 'configuration', label: 'Configuration', legacyTab: 'configuration', icon: Settings2, description: 'Programme-wide settings for the rewards engine.' },
 ]
 
+export type RewardGroup = { key: string; title: string; hint: string; image: string; slugs: string[] }
+
+export const REWARD_GROUPS: RewardGroup[] = [
+  { key: 'sales', title: 'बिक्री और नियम', hint: 'ठेकेदारों की बिक्री मंज़ूर करें, इनाम के नियम बदलें', image: '/images/admin/sell.webp', slugs: ['activities', 'rules', 'overview'] },
+  { key: 'points', title: 'पॉइंट और लोग', hint: 'पॉइंट का हिसाब और किसने किसे जोड़ा', image: '/images/admin/rewards.webp', slugs: ['points-tokens', 'referrals'] },
+  { key: 'gifts', title: 'गिफ्ट और कार्ट', hint: 'गिफ्ट की माँग, कार्ट और सामान के पॉइंट', image: '/images/admin/products.webp', slugs: ['redemptions', 'gifts', 'cart-requests', 'catalogue'] },
+  { key: 'offers', title: 'ऑफर और सूचना', hint: 'ऑफर, ऐप की बातें और सूचना भेजें', image: '/images/admin/customers.webp', slugs: ['offers', 'notifications', 'app-content'] },
+  { key: 'reports', title: 'रिपोर्ट और सेटिंग', hint: 'पुराना हिसाब और इनाम की सेटिंग', image: '/images/admin/reports.webp', slugs: ['reports', 'configuration'] },
+]
+
+export const findRewardGroup = (slug: string) => REWARD_GROUPS.find((g) => g.slugs.includes(slug))
+
 export const rewardHref = (slug: string, params?: Record<string, string | undefined>) => {
   const qs = new URLSearchParams()
   for (const [k, v] of Object.entries(params ?? {})) if (v) qs.set(k, v)

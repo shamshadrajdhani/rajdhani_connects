@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { ChevronDown, PackagePlus, TriangleAlert } from 'lucide-react'
+import { ChevronDown, CircleCheck, CircleX, PackagePlus, TriangleAlert } from 'lucide-react'
 import { StockForm } from '@/components/admin/retail/stock-form'
 import { formatIstDateTime } from '@/lib/retail/dates'
 import { UNIT_LABELS } from '@/lib/retail/types'
@@ -11,9 +11,9 @@ import { cn } from '@/lib/utils'
 export const metadata = { title: 'स्टॉक — Rajdhani Admin' }
 
 const FILTERS = [
-  { value: 'all', label: 'सारा स्टॉक' },
-  { value: 'low', label: 'कम स्टॉक' },
-  { value: 'out', label: 'खत्म' },
+  { value: 'ok', label: 'उपलब्ध', hint: 'पूरा माल है', icon: CircleCheck, tone: 'text-lux-green', soft: 'bg-lux-green-soft', ring: 'border-lux-green' },
+  { value: 'low', label: 'कम', hint: 'जल्द मँगाएं', icon: TriangleAlert, tone: 'text-lux-amber', soft: 'bg-lux-amber-soft', ring: 'border-lux-amber' },
+  { value: 'out', label: 'खत्म', hint: 'अभी मँगाएं', icon: CircleX, tone: 'text-lux-rose', soft: 'bg-lux-rose-soft', ring: 'border-lux-rose' },
 ] as const
 
 function StockRow({ row }: { row: InventoryRow }) {
@@ -52,7 +52,7 @@ function StockRow({ row }: { row: InventoryRow }) {
 
 export default async function InventoryPage({ searchParams }: { searchParams: Promise<{ filter?: string; category?: string }> }) {
   const { filter, category } = await searchParams
-  const activeFilter = filter === 'low' || filter === 'out' ? filter : 'all'
+  const activeFilter = filter === 'low' || filter === 'out' || filter === 'ok' ? filter : 'all'
   const [inventory, movements, products, customers] = await Promise.all([listInventory(), listStockMovements(undefined, 40), listSellableProducts(), listCustomers()])
   const categories = [...new Set(inventory.map((r) => r.categoryName).filter((c): c is string => Boolean(c)))].map((name) => {
     const items = inventory.filter((r) => r.categoryName === name)
@@ -62,6 +62,7 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
   const inCategory = activeCategory ? inventory.filter((r) => r.categoryName === activeCategory) : inventory
   const counts = {
     all: inCategory.length,
+    ok: inCategory.filter((r) => r.status === 'ok').length,
     low: inCategory.filter((r) => r.status === 'low').length,
     out: inCategory.filter((r) => r.status === 'out').length,
   }
@@ -104,19 +105,32 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
         ))}
       </nav>
 
-      <nav aria-label="स्टॉक छाँटें" className="flex gap-1.5 self-start rounded-full border border-lux-line bg-lux-card p-1.5">
-        {FILTERS.map((f) => (
-          <Link
-            key={f.value}
-            href={href({ filter: f.value })}
-            aria-current={activeFilter === f.value ? 'page' : undefined}
-            className={cn('inline-flex min-h-11 items-center gap-2 rounded-full px-4 text-[14.5px] font-bold transition-colors', activeFilter === f.value ? 'bg-lux-ink text-white' : 'text-lux-muted hover:bg-lux-gold-soft hover:text-lux-ink')}
-          >
-            {f.label}
-            <span className={cn('rounded-full px-2 py-0.5 text-[12px] tabular-nums', activeFilter === f.value ? 'bg-white/15 text-white' : 'bg-lux-canvas text-lux-muted')}>{counts[f.value]}</span>
-          </Link>
-        ))}
+      <nav aria-label="स्टॉक की हालत" className="grid grid-cols-3 gap-2.5">
+        {FILTERS.map((f) => {
+          const active = activeFilter === f.value
+          return (
+            <Link
+              key={f.value}
+              href={href({ filter: active ? 'all' : f.value })}
+              scroll={false}
+              aria-current={active ? 'true' : undefined}
+              className={cn('flex min-h-28 flex-col justify-between gap-2 rounded-[22px] border-2 p-3 transition-colors focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-lux-violet sm:p-4', active ? cn(f.ring, f.soft) : 'border-lux-line bg-lux-card hover:bg-lux-canvas')}
+            >
+              <span className={cn('flex size-9 items-center justify-center rounded-full', f.soft, f.tone)}>
+                <f.icon className="size-5" aria-hidden="true" />
+              </span>
+              <span>
+                <span className={cn('block text-[28px] font-extrabold leading-none tabular-nums', f.tone)}>{counts[f.value]}</span>
+                <span className="mt-1 block text-[15px] font-extrabold text-lux-ink">{f.label}</span>
+                <span className="hidden text-[12.5px] text-lux-muted sm:block">{f.hint}</span>
+              </span>
+            </Link>
+          )
+        })}
       </nav>
+      {activeFilter !== 'all' ? (
+        <Link href={href({ filter: 'all' })} scroll={false} className="-mt-2 inline-flex min-h-11 w-fit items-center text-[14.5px] font-bold text-lux-violet hover:underline">सारा स्टॉक दिखाएं ({counts.all})</Link>
+      ) : null}
 
       {rows.length === 0 ? (
         <div className="rounded-[28px] border border-dashed border-lux-line bg-lux-card px-6 py-12 text-center">

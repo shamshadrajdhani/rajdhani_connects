@@ -104,7 +104,7 @@ export function SettingsForm({
 
   return (
     <div className="flex flex-col gap-5">
-      <SectionCard title="दुकान की जानकारी" subtitle="यह बिल के ऊपर छपेगी">
+      <SectionCard id="shop" title="दुकान की जानकारी" subtitle="यह बिल के ऊपर छपेगी">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="दुकान का नाम">
             <input className={inputCls} value={String(state.shopName)} onChange={(e) => set('shopName', e.target.value)} />
@@ -138,7 +138,7 @@ export function SettingsForm({
         </div>
       </SectionCard>
 
-      <SectionCard title="टैक्स (GST)" subtitle="सरकारी बिल चाहिए तो चालू करें">
+      <SectionCard id="tax" title="टैक्स (GST)" subtitle="सरकारी बिल चाहिए तो चालू करें">
         <label className="inline-flex min-h-12 cursor-pointer items-center gap-3 text-[16px] font-bold text-lux-ink">
           <input type="checkbox" className="size-6 accent-lux-ink" checked={Boolean(state.taxEnabled)} onChange={(e) => set('taxEnabled', e.target.checked)} />
           बिल में GST जोड़ें
@@ -150,7 +150,7 @@ export function SettingsForm({
         </div>
       </SectionCard>
 
-      <SectionCard title="मकान के हिसाब की सेटिंग" subtitle="एडहेसिव और ग्राउट की गिनती">
+      <SectionCard id="estimate" title="मकान के हिसाब की सेटिंग" subtitle="एडहेसिव और ग्राउट की गिनती">
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
           <Field label="बर्बादी % (wastage)" hint="5–10% साधारण, 10–15% तिरछी लगावट">
             <input className={inputCls} inputMode="decimal" value={String(state.wastagePct)} onChange={(e) => set('wastagePct', e.target.value)} />

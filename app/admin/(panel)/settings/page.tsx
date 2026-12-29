@@ -17,6 +17,18 @@ export default async function SettingsPage() {
         <h1 className="text-balance text-3xl font-extrabold tracking-tight text-lux-ink">दुकान की सेटिंग</h1>
         <p className="mt-1 text-[15px] text-lux-muted">बिल का नाम-पता, टैक्स और मकान के हिसाब के नियम।</p>
       </header>
+      <nav aria-label="सेटिंग के हिस्से" className="no-scrollbar -mx-3 flex gap-2 overflow-x-auto px-3">
+        {[
+          { href: '#shop', label: 'दुकान' },
+          { href: '#tax', label: 'टैक्स' },
+          { href: '#estimate', label: 'मकान का हिसाब' },
+          { href: '#voice', label: 'आवाज़' },
+        ].map((item) => (
+          <a key={item.href} href={item.href} className="inline-flex min-h-12 shrink-0 items-center rounded-full border border-lux-line bg-lux-card px-5 text-[15px] font-bold text-lux-ink hover:bg-lux-gold-soft focus-visible:outline-4 focus-visible:outline-lux-violet">
+            {item.label}
+          </a>
+        ))}
+      </nav>
       <SectionCard id="voice" title="आवाज़ कौन समझे?"><VoiceSettings /></SectionCard>
       <SettingsForm
         values={{
