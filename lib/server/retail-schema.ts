@@ -251,6 +251,7 @@ export const RETAIL_TABLES_DDL: string[] = [
 
 // Columns on the retail tables themselves, for databases that already ran an earlier build of this module.
 const RETAIL_COLUMNS: { table: string; column: string; ddl: string }[] = [
+  { table: 'house_projects', column: 'config_json', ddl: 'ALTER TABLE house_projects ADD COLUMN config_json TEXT NULL AFTER wastage_pct' },
   { table: 'invoices', column: 'returned_amount', ddl: 'ALTER TABLE invoices ADD COLUMN returned_amount DECIMAL(14,2) NOT NULL DEFAULT 0 AFTER balance_amount' },
   { table: 'invoice_payments', column: 'idempotency_key', ddl: 'ALTER TABLE invoice_payments ADD COLUMN idempotency_key VARCHAR(80) NULL, ADD UNIQUE KEY uq_payments_idempotency (idempotency_key)' },
   { table: 'inventory_movements', column: 'idempotency_key', ddl: 'ALTER TABLE inventory_movements ADD COLUMN idempotency_key VARCHAR(80) NULL, ADD UNIQUE KEY uq_movements_idempotency (idempotency_key)' },

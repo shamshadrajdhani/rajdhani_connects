@@ -5,13 +5,12 @@ import { EstimatorWorkspace } from '@/components/admin/retail/estimator-workspac
 import { listCustomers } from '@/lib/server/customers'
 import { getHouseProject } from '@/lib/server/estimator'
 import { listSellableProducts } from '@/lib/server/retail-products'
-import { getRetailSettings } from '@/lib/server/retail-settings'
 
 export default async function SavedEstimatorPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const projectId = Number(id)
   if (!Number.isInteger(projectId) || projectId <= 0) notFound()
-  const [project, products, settings, customers] = await Promise.all([getHouseProject(projectId), listSellableProducts(), getRetailSettings(), listCustomers()])
+  const [project, products, customers] = await Promise.all([getHouseProject(projectId), listSellableProducts(), listCustomers()])
   if (!project) notFound()
 
   return (
@@ -21,7 +20,7 @@ export default async function SavedEstimatorPage({ params }: { params: Promise<{
       </Link>
       <EstimatorWorkspace
         products={products}
-        config={settings.estimate}
+        config={project.config}
         customers={customers.map((c) => ({ id: c.id, name: c.name, mobile: c.mobile }))}
         initial={{
           id: project.id,

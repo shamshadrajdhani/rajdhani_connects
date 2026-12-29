@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { makeSpace, ROOM_PRESETS, computeEstimate, type EstimateResult, type ProductRef, type RoomType, type SpaceDeduction, type SpaceInput, type StairsInput } from '@/lib/retail/estimate'
+import { makeSpace, ROOM_PRESETS, computeEstimate, type EstimateConfig, type EstimateResult, type ProductRef, type RoomType, type SpaceDeduction, type SpaceInput, type StairsInput } from '@/lib/retail/estimate'
 import { fromPaise, toPaise } from '@/lib/retail/money'
 import { isPaymentMethod, type PricingUnit } from '@/lib/retail/types'
 import { writeAudit } from './audit'
@@ -68,6 +68,18 @@ export function sanitizeSpace(raw: unknown, index: number): SpaceInput {
   return {
     ...base,
     assumed: Boolean(r.assumed),
+    floorNo: Math.floor(clamp(r.floorNo, 0, 20)),
+    wastagePct: r.wastagePct === null || r.wastagePct === undefined || r.wastagePct === '' ? null : clamp(r.wastagePct, 0, 30),
+    sections: (Array.isArray(r.sections) ? r.sections.slice(0, 12) : []).map((raw) => {
+      const s = (raw ?? {}) as Record<string, unknown>
+      return { kind: s.kind === 'cut' ? ('cut' as const) : ('add' as const), lengthFt: clamp(s.lengthFt, 0, 500), widthFt: clamp(s.widthFt, 0, 500) }
+    }),
+    wallSides: [0, 1, 2, 3].map((i) => (Array.isArray(r.wallSides) ? r.wallSides[i] !== false : true)) as SpaceInput['wallSides'],
+    accents: (Array.isArray(r.accents) ? r.accents.slice(0, 12) : []).map((raw) => {
+      const a = (raw ?? {}) as Record<string, unknown>
+      return { label: cleanText(a.label, 60) ?? '', widthFt: clamp(a.widthFt, 0, 200), heightFt: clamp(a.heightFt, 0, 50), productId: cleanRef(a.productId) }
+    }),
+    sinkSqft: clamp(r.sinkSqft, 0, 50),
     floor: r.floor === undefined ? base.floor : Boolean(r.floor),
     floorProductId: cleanRef(r.floorProductId),
     wallMode: r.wallMode === 'full' || r.wallMode === 'partial' || r.wallMode === 'none' ? r.wallMode : base.wallMode,
@@ -101,6 +113,16 @@ export const houseProjectInputSchema = z.object({
   floors: z.coerce.number().int().min(1).max(20).default(1),
   wastagePct: z.coerce.number().min(0).max(30).default(8),
   spaces: z.array(z.unknown()).max(80).default([]),
+  config: z
+    .object({
+      adhesiveProductId: z.number().int().positive().nullable(),
+      groutProductId: z.number().int().positive().nullable(),
+      adhesiveBagCoverageSqft: z.number().min(1).max(1000),
+      adhesiveBedMm: z.number().min(1).max(50),
+      groutJointMm: z.number().min(0).max(30),
+    })
+    .partial()
+    .default({}),
   status: z.enum(['draft', 'quotation']).default('draft'),
 })
 
@@ -118,7 +140,7 @@ export async function saveHouseProject(admin: Admin, rawInput: unknown): Promise
 
   try {
     const { settings, products } = await loadEstimatorContext()
-    const config = { ...settings.estimate, wastagePct: input.wastagePct }
+    const config: EstimateConfig = { ...settings.estimate, ...input.config, wastagePct: input.wastagePct }
     const result = computeEstimate(spaces, products, config)
     const total = fromPaise(result.totals.totalCostPaise)
     const payload = [
@@ -131,6 +153,7 @@ export async function saveHouseProject(admin: Admin, rawInput: unknown): Promise
       input.houseWidthFt,
       input.floors,
       input.wastagePct,
+      JSON.stringify(input.config),
       JSON.stringify(spaces),
       JSON.stringify(result),
       total,
@@ -140,8 +163,9 @@ export async function saveHouseProject(admin: Admin, rawInput: unknown): Promise
     if (input.id) {
       const existing = await queryOne<{ id: number; status: string }>('SELECT id, status FROM house_projects WHERE id = ?', [input.id])
       if (!existing) return { ok: false, error: 'प्रोजेक्ट नहीं मिला' }
+      if (existing.status === 'converted') return { ok: false, error: 'इस कोटेशन का बिल बन चुका है — बदलाव के लिए नई कॉपी बनाएं' }
       await execute(
-        `UPDATE house_projects SET title = ?, customer_id = ?, customer_name = ?, customer_mobile = ?, site_location = ?, house_length_ft = ?, house_width_ft = ?, floors = ?, wastage_pct = ?, spaces_json = ?, result_json = ?, total_amount = ?, status = ? WHERE id = ?`,
+        `UPDATE house_projects SET title = ?, customer_id = ?, customer_name = ?, customer_mobile = ?, site_location = ?, house_length_ft = ?, house_width_ft = ?, floors = ?, wastage_pct = ?, config_json = ?, spaces_json = ?, result_json = ?, total_amount = ?, status = ? WHERE id = ?`,
         [...payload, input.id],
       )
       await writeAudit({ actorType: 'admin', actorId: admin.adminId, action: 'house_project.update', entityType: 'house_project', entityId: input.id, summary: `Estimate updated: ${input.title}` })
@@ -151,8 +175,8 @@ export async function saveHouseProject(admin: Admin, rawInput: unknown): Promise
 
     const yy = istToday().slice(2, 4)
     const inserted = await execute(
-      `INSERT INTO house_projects (project_number, title, customer_id, customer_name, customer_mobile, site_location, house_length_ft, house_width_ft, floors, wastage_pct, spaces_json, result_json, total_amount, status, created_by_admin_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO house_projects (project_number, title, customer_id, customer_name, customer_mobile, site_location, house_length_ft, house_width_ft, floors, wastage_pct, config_json, spaces_json, result_json, total_amount, status, created_by_admin_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [`TMP-${Date.now()}-${Math.floor(Math.random() * 1000)}`, ...payload, admin.adminId],
     )
     const id = Number(inserted.insertId)
@@ -206,6 +230,7 @@ export interface HouseProjectDetail extends HouseProjectListItem {
   floors: number
   wastagePct: number
   convertedInvoiceId: number | null
+  config: EstimateConfig
   spaces: SpaceInput[]
   result: EstimateResult
 }
@@ -220,10 +245,17 @@ export async function getHouseProject(id: number): Promise<HouseProjectDetail | 
   } catch {
     spaces = []
   }
-  const wastagePct = Number(row.wastage_pct) || 8
+  const wastagePct = row.wastage_pct == null ? 8 : Number(row.wastage_pct)
   const { settings, products } = await loadEstimatorContext()
   // Recalculated with today's catalogue rates so the quotation is always current.
-  const result = computeEstimate(spaces, products, { ...settings.estimate, wastagePct })
+  let saved: Partial<EstimateConfig> = {}
+  try {
+    saved = JSON.parse(String(row.config_json || '{}'))
+  } catch {
+    saved = {}
+  }
+  const config: EstimateConfig = { ...settings.estimate, ...saved, wastagePct }
+  const result = computeEstimate(spaces, products, config)
   return {
     id: Number(row.id),
     projectNumber: String(row.project_number),
@@ -236,6 +268,7 @@ export async function getHouseProject(id: number): Promise<HouseProjectDetail | 
     houseWidthFt: row.house_width_ft == null ? null : Number(row.house_width_ft),
     floors: Number(row.floors) || 1,
     wastagePct,
+    config,
     totalAmount: fromPaise(result.totals.totalCostPaise),
     status: (row.status as HouseProjectDetail['status']) ?? 'draft',
     createdAt: String(row.created_at),
@@ -253,7 +286,7 @@ export async function getHouseProject(id: number): Promise<HouseProjectDetail | 
 export async function convertProjectToInvoice(
   admin: Admin,
   projectId: number,
-  options: { received?: number; paymentMethod?: string; idempotencyKey: string },
+  options: { received?: number; paymentMethod?: string; discount?: { type: 'amount' | 'percent'; value: number } | null; expectedTotalPaise?: number | null },
 ): Promise<BillingResult<{ invoiceId: number; invoiceNumber: string; duplicate: boolean }>> {
   const project = await getHouseProject(projectId)
   if (!project) return { ok: false, error: 'प्रोजेक्ट नहीं मिला' }
@@ -261,32 +294,22 @@ export async function convertProjectToInvoice(
     const invoice = await queryOne<{ id: number; invoice_number: string; status: string }>('SELECT id, invoice_number, status FROM invoices WHERE id = ?', [project.convertedInvoiceId])
     if (invoice && invoice.status === 'final') return { ok: true, invoiceId: Number(invoice.id), invoiceNumber: invoice.invoice_number, duplicate: true }
   }
-  const { settings, products } = await loadEstimatorContext()
-  const productById = new Map(products.map((p) => [String(p.id), p]))
-
   const items: { productId: number; variantId: number | null; quantity: number; unit: PricingUnit }[] = []
   for (const m of project.result.materials) {
     if (m.pricingQty > 0) items.push({ productId: m.productId, variantId: m.variantId, quantity: m.pricingQty, unit: m.pricingUnit })
   }
-  for (const extra of project.result.extras) {
-    const productId = extra.key === 'adhesive' ? settings.estimate.adhesiveProductId : settings.estimate.groutProductId
-    if (!productId || extra.quantity <= 0) continue
-    const product = productById.get(String(productId))
-    if (!product) continue
-    let quantity = extra.quantity
-    if (extra.key === 'adhesive' && product.pricingUnit === 'kg') quantity = extra.quantity * settings.estimate.adhesiveBagKg
-    if (extra.key === 'grout' && product.pricingUnit === 'kg') quantity = extra.quantity * settings.estimate.groutPackKg
-    items.push({ productId: product.id, variantId: product.variantId ?? null, quantity, unit: product.pricingUnit })
-  }
+  for (const extra of project.result.extras) if (extra.bill) items.push(extra.bill)
   if (items.length === 0) return { ok: false, error: 'कोटेशन में कोई सामान नहीं — पहले प्रोडक्ट चुनें' }
 
   const invoice = await createInvoice(admin, {
-    idempotencyKey: options.idempotencyKey,
+    // Tied to the project, so two phones converting the same quotation still make one bill.
+    idempotencyKey: `project-${project.id}-after-${project.convertedInvoiceId ?? 0}`,
     customerId: project.customerId,
     customerName: project.customerName,
     customerMobile: project.customerMobile,
     items,
-    discount: null,
+    discount: options.discount ?? null,
+    expectedTotalPaise: options.expectedTotalPaise,
     received: options.received ?? 0,
     paymentMethod: isPaymentMethod(options.paymentMethod) ? options.paymentMethod : 'cash',
     notes: `कोटेशन ${project.projectNumber} — ${project.title}`,

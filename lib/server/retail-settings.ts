@@ -51,6 +51,8 @@ export async function getRetailSettings(): Promise<RetailSettings> {
       adhesiveBagKg: num(map.get('adhesive_bag_kg'), d.estimate.adhesiveBagKg),
       adhesiveProductId: num(map.get('adhesive_product_id'), 0) || null,
       groutKgPerSqft: num(map.get('grout_kg_per_sqft'), d.estimate.groutKgPerSqft),
+      groutJointMm: num(map.get('grout_joint_mm'), d.estimate.groutJointMm),
+      groutDensity: num(map.get('grout_density'), d.estimate.groutDensity),
       groutPackKg: num(map.get('grout_pack_kg'), d.estimate.groutPackKg) || 1,
       groutProductId: num(map.get('grout_product_id'), 0) || null,
     },
@@ -72,6 +74,8 @@ const SETTING_KEYS: Record<string, string> = {
   adhesiveBagKg: 'adhesive_bag_kg',
   adhesiveProductId: 'adhesive_product_id',
   groutKgPerSqft: 'grout_kg_per_sqft',
+  groutJointMm: 'grout_joint_mm',
+  groutDensity: 'grout_density',
   groutPackKg: 'grout_pack_kg',
   groutProductId: 'grout_product_id',
 }
@@ -80,8 +84,8 @@ export async function saveRetailSettings(patch: Record<string, string | number |
   const entries: [string, string][] = []
   for (const [key, value] of Object.entries(patch)) {
     const settingKey = SETTING_KEYS[key]
-    if (!settingKey || value === undefined || value === null) continue
-    entries.push([settingKey, typeof value === 'boolean' ? (value ? '1' : '0') : String(value).slice(0, 2000)])
+    if (!settingKey || value === undefined) continue
+    entries.push([settingKey, value === null ? '' : typeof value === 'boolean' ? (value ? '1' : '0') : String(value).slice(0, 2000)])
   }
   for (const [settingKey, value] of entries) {
     await query(

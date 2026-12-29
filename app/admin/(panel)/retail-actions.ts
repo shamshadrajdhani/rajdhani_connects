@@ -10,12 +10,13 @@ import {
   productInputSchema,
   saveCategory,
   saveProduct,
+  saveProductImages,
   saveVariant,
   stockInputSchema,
   variantInputSchema,
 } from '@/lib/server/retail-products'
 import { customerInputSchema, paymentInputSchema, recordPayment, saveCustomer } from '@/lib/server/customers'
-import { cancelInvoice, createInvoice } from '@/lib/server/billing'
+import { cancelInvoice, createInvoice, deleteBillDraft, returnInvoiceItems, saveBillDraft } from '@/lib/server/billing'
 import { convertProjectToInvoice, houseProjectInputSchema, saveHouseProject } from '@/lib/server/estimator'
 import { saveRetailSettings } from '@/lib/server/retail-settings'
 import { writeAudit } from '@/lib/server/audit'
@@ -151,6 +152,53 @@ export async function createInvoiceAction(payload: unknown): Promise<ActionResul
   }
 }
 
+export async function returnInvoiceItemsAction(payload: unknown): Promise<ActionResult> {
+  const admin = await requireAdmin()
+  try {
+    const result = await returnInvoiceItems(admin, payload)
+    if (result.ok) revalidateShop()
+    return result
+  } catch (error) {
+    return fail(error, 'वापसी दर्ज नहीं हो सकी')
+  }
+}
+
+export async function saveBillDraftAction(payload: unknown): Promise<ActionResult> {
+  const admin = await requireAdmin()
+  try {
+    const result = await saveBillDraft(admin, payload)
+    if (result.ok) revalidatePath('/admin/billing')
+    return result
+  } catch (error) {
+    return fail(error, 'बिल सेव नहीं हो सका')
+  }
+}
+
+export async function deleteBillDraftAction(draftKey: string): Promise<ActionResult> {
+  await requireAdmin()
+  try {
+    await deleteBillDraft(String(draftKey))
+    revalidatePath('/admin/billing')
+    return { ok: true }
+  } catch (error) {
+    return fail(error, 'अधूरा बिल नहीं हटा')
+  }
+}
+
+export async function saveProductImagesAction(payload: unknown): Promise<ActionResult> {
+  const admin = await requireAdmin()
+  try {
+    const raw = asRecord(payload)
+    const productId = asId(raw.productId)
+    if (!productId || !Array.isArray(raw.urls)) return { ok: false, error: 'प्रोडक्ट चुनें' }
+    const result = await saveProductImages(admin, productId, raw.urls)
+    if (result.ok) revalidateShop()
+    return result
+  } catch (error) {
+    return fail(error, 'फोटो सेव नहीं हो सकी')
+  }
+}
+
 export async function cancelInvoiceAction(payload: unknown): Promise<ActionResult> {
   const admin = await requireAdmin()
   try {
@@ -184,13 +232,13 @@ export async function convertProjectAction(payload: unknown): Promise<ActionResu
   try {
     const raw = asRecord(payload)
     const id = asId(raw.id)
-    const idempotencyKey = typeof raw.idempotencyKey === 'string' ? raw.idempotencyKey : ''
     if (!id) return { ok: false, error: 'प्रोजेक्ट नहीं मिला' }
-    if (idempotencyKey.length < 8) return { ok: false, error: 'दोबारा कोशिश करें' }
+    const discountValue = Number(raw.discountAmount) || 0
     const result = await convertProjectToInvoice(admin, id, {
       received: Number(raw.received) || 0,
       paymentMethod: typeof raw.paymentMethod === 'string' ? raw.paymentMethod : 'cash',
-      idempotencyKey,
+      discount: discountValue > 0 ? { type: 'amount', value: discountValue } : null,
+      expectedTotalPaise: Number.isInteger(raw.expectedTotalPaise) ? (raw.expectedTotalPaise as number) : null,
     })
     if (result.ok) revalidateShop()
     return result
@@ -201,7 +249,7 @@ export async function convertProjectAction(payload: unknown): Promise<ActionResu
 
 const SETTING_FIELDS = [
   'shopName', 'shopAddress', 'shopPhone', 'shopGstin', 'shopLogoUrl', 'invoiceFooter', 'taxEnabled', 'defaultTaxRatePct',
-  'wastagePct', 'adhesiveBagCoverageSqft', 'adhesiveBedMm', 'adhesiveBagKg', 'adhesiveProductId', 'groutKgPerSqft', 'groutPackKg', 'groutProductId',
+  'wastagePct', 'adhesiveBagCoverageSqft', 'adhesiveBedMm', 'adhesiveBagKg', 'adhesiveProductId', 'groutKgPerSqft', 'groutJointMm', 'groutDensity', 'groutPackKg', 'groutProductId',
 ] as const
 
 export async function saveSettingsAction(payload: unknown): Promise<ActionResult> {

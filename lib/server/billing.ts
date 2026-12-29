@@ -31,6 +31,8 @@ export const invoiceInputSchema = z.object({
   received: z.coerce.number().min(0).max(1_000_000_000).default(0),
   paymentMethod: z.string().optional(),
   notes: z.preprocess((v) => (v === '' || v == null ? null : v), z.string().trim().max(500).nullable()),
+  /** The total the admin approved on screen. The bill is refused if today's rates give another figure. */
+  expectedTotalPaise: z.number().int().min(0).nullish(),
   source: z.enum(['billing', 'quotation', 'direct']).default('billing'),
   sourceProjectId: z.preprocess((v) => (v === '' || v == null || v === 0 ? null : Number(v)), z.number().int().positive().nullable()),
 })
@@ -181,6 +183,9 @@ export async function createInvoice(admin: Admin, rawInput: unknown): Promise<Bi
         received: input.received,
         taxEnabled: settings.taxEnabled,
       })
+      if (input.expectedTotalPaise != null && input.expectedTotalPaise !== totals.totalPaise) {
+        return { ok: false as const, error: `भाव बदल गया है — अब कुल ₹${fromPaise(totals.totalPaise).toLocaleString('en-IN')} है। पेज फिर से खोलकर जांचें` }
+      }
       if (totals.balancePaise > 0 && !input.customerId) return { ok: false as const, error: 'उधार के लिए ग्राहक चुनें — या पूरा पैसा जमा करें' }
 
       const today = istToday()

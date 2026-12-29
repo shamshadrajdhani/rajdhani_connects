@@ -348,6 +348,24 @@ export async function saveProduct(admin: Admin, id: number | null, input: Produc
   return { ok: true, id: newId }
 }
 
+export async function listProductImages(productId: number): Promise<string[]> {
+  const rows = await query<{ image_url: string }>('SELECT image_url FROM product_images WHERE product_id = ? ORDER BY display_order, id', [productId])
+  return rows.map((r) => r.image_url)
+}
+
+/** Extra photos beside the main one. Only pictures uploaded to this shop are accepted. */
+export async function saveProductImages(admin: Admin, productId: number, urls: unknown[]): Promise<{ ok: true; count: number } | { ok: false; error: string }> {
+  const clean = [...new Set(urls.map(String))]
+  if (clean.length > 8) return { ok: false, error: 'ज़्यादा से ज़्यादा 8 फोटो' }
+  if (clean.some((u) => !/^\/(api\/media\/[a-f0-9]{32}|images\/[\w./-]+)$/.test(u))) return { ok: false, error: 'फोटो ठीक नहीं है' }
+  await withTransaction(async (conn) => {
+    await execute('DELETE FROM product_images WHERE product_id = ?', [productId], conn)
+    for (const [i, url] of clean.entries()) await execute('INSERT INTO product_images (product_id, image_url, display_order) VALUES (?, ?, ?)', [productId, url, i], conn)
+    await writeAudit({ actorType: 'admin', actorId: admin.adminId, action: 'product.images', entityType: 'product', entityId: productId, summary: `Product photos: ${clean.length}` }, conn)
+  })
+  return { ok: true, count: clean.length }
+}
+
 export const variantInputSchema = z.object({
   label: z.string().trim().min(1, 'वेरिएंट का नाम लिखें').max(120),
   lengthMm: optionalNumber({ max: 50_000, int: true }),

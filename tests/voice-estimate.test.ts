@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { parseBillingCommand, parseShopCommand } from '../lib/voice/commands'
 import { parseHouseDescription } from '../lib/voice/house'
-import { computeEstimate, computeSpace, DEFAULT_ESTIMATE_CONFIG, makeSpace, requirementFor, type EstimatorProduct } from '../lib/retail/estimate'
+import { computeEstimate, computeSpace, DEFAULT_ESTIMATE_CONFIG, groutKgPerSqftFor, makeSpace, requirementFor, type EstimatorProduct } from '../lib/retail/estimate'
 import type { CustomerRecord, RetailProduct } from '../lib/retail/types'
 
 const base = {
@@ -172,7 +172,7 @@ test('floor, wall, skirting and staircase calculations', () => {
   assert.equal(bath.wallNetSqft, 419)
 
   // A door cannot make the wall area negative.
-  tiled.deductions = [{ kind: 'door', widthFt: 20, heightFt: 20, count: 2 }]
+  tiled.deductions = [{ kind: 'door', widthFt: 20, heightFt: 20, count: 3 }]
   assert.equal(computeSpace(tiled).wallNetSqft, 0)
 
   const stair = makeSpace('staircase', { id: 's1' })
@@ -235,7 +235,8 @@ test('estimate consolidation adds adhesive and grout and totals the cost', () =>
   assert.equal(adhesive.quantity, Math.ceil(224 / 32.29))
   assert.equal(adhesive.amountPaise, adhesive.quantity * 35000)
   const grout = result.extras.find((e) => e.key === 'grout')!
-  assert.equal(grout.quantity, Math.ceil(224 * 0.035))
+  // The tile's joints follow its 2×2 ft size; the marble has no saved size, so it uses the fallback rate.
+  assert.equal(grout.quantity, Math.ceil(144 * groutKgPerSqftFor(products[1], DEFAULT_ESTIMATE_CONFIG) + 80 * 0.035))
   assert.equal(result.totals.totalCostPaise, 720000 + 680000 + adhesive.amountPaise)
   assert.ok(result.warnings.length > 0)
 })

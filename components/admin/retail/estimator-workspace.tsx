@@ -1,18 +1,21 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { ChevronDown, Copy, House, Loader2, Plus, Save, Trash2 } from 'lucide-react'
+import Link from 'next/link'
+import { ChevronDown, Copy, FileText, House, Layers, Loader2, MessageCircleQuestion, Plus, Save, Trash2 } from 'lucide-react'
 import { convertProjectAction, saveHouseProjectAction } from '@/app/admin/(panel)/retail-actions'
 import {
-  computeEstimate, makeSpace, ROOM_PRESETS, sellableKey,
-  type EstimateConfig, type ProductRef, type RoomType, type SpaceDeduction, type SpaceInput,
+  buildBudgetOptions, computeEstimate, makeSpace, ROOM_PRESETS,
+  type BudgetTier, type EstimateConfig, type RoomType, type SpaceDeduction, type SpaceInput,
 } from '@/lib/retail/estimate'
 import { formatINR } from '@/lib/retail/money'
 import { PAYMENT_METHOD_LABELS, UNIT_LABELS, type PaymentMethod, type RetailProduct } from '@/lib/retail/types'
 import { formatIstDate } from '@/lib/retail/dates'
 import { parseHouseDescription } from '@/lib/voice/house'
 import { speakHindi } from '@/lib/voice/use-speech'
+import { GuidedQuestions } from './guided-questions'
+import { ProductPhoto, ProductPhotoPicker as ProductSelect } from './product-photo-picker'
 import { VoiceButton } from './voice-button'
 import { SectionCard, Field, goldBtn, inputCls, primaryBtn, selectCls, secondaryBtn, textareaCls } from './form-ui'
 
@@ -38,28 +41,12 @@ export interface EstimatorInitial {
 
 const ROOM_TYPE_KEYS = Object.keys(ROOM_PRESETS) as RoomType[]
 const QUICK_ROOMS: RoomType[] = ['bedroom', 'living', 'kitchen', 'bathroom', 'balcony', 'porch', 'parking', 'staircase', 'other']
+const FLOOR_NAMES = ['ग्राउंड', 'पहली मंज़िल', 'दूसरी मंज़िल', 'तीसरी मंज़िल']
+const floorName = (n: number) => FLOOR_NAMES[n] ?? `मंज़िल ${n}`
+const TIER_LABEL: Record<BudgetTier, string> = { budget: 'सस्ता', standard: 'बीच का', premium: 'बढ़िया' }
 const numOr = (v: string, fallback: number) => {
   const n = Number(v)
   return Number.isFinite(n) ? n : fallback
-}
-
-function ProductSelect({ products, value, onChange, label }: { products: RetailProduct[]; value: ProductRef; onChange: (value: string | null) => void; label: string }) {
-  const current = value == null ? '' : String(value)
-  const known = products.some((p) => sellableKey(p) === current)
-  return (
-    <label className="flex min-w-0 flex-col gap-1.5">
-      <span className="text-[13px] font-bold text-lux-ink">{label}</span>
-      <select className="h-12 w-full rounded-2xl border border-lux-line bg-lux-card px-3 text-[14px] font-semibold text-lux-ink outline-none focus:border-lux-violet" value={current} onChange={(e) => onChange(e.target.value || null)}>
-        <option value="">— प्रोडक्ट चुनें —</option>
-        {current && !known ? <option value={current}>पुराना चुना प्रोडक्ट</option> : null}
-        {products.map((p) => (
-          <option key={sellableKey(p)} value={sellableKey(p)}>
-            {p.hindiName || p.name}{p.variantLabel ? ` — ${p.variantLabel}` : ''} · ₹{p.sellingPrice}/{UNIT_LABELS[p.pricingUnit].short}
-          </option>
-        ))}
-      </select>
-    </label>
-  )
 }
 
 function SmallNumber({ label, value, onChange, step = 1, min = 0 }: { label: string; value: number; onChange: (value: number) => void; step?: number; min?: number }) {
@@ -101,10 +88,9 @@ export function EstimatorWorkspace({
 }) {
   const router = useRouter()
   // Variants are listed as their own sellable items, so hide their plain parent.
-  const catalog = useMemo(() => products.filter((p) => !(p.variantId == null && (p.variantCount ?? 0) > 1)), [products])
+  const catalog = useMemo(() => products.filter((p) => !(p.variantId == null && (p.variantCount ?? 0) > 0)), [products])
   const seq = useRef(0)
   const newId = () => `r${Date.now().toString(36)}${++seq.current}`
-  const idempotencyKey = useRef('')
 
   const [projectId, setProjectId] = useState<number | null>(initial?.id ?? null)
   const [projectNumber, setProjectNumber] = useState(initial?.projectNumber ?? '')
@@ -133,26 +119,26 @@ export function EstimatorWorkspace({
   const [adhesiveProductId, setAdhesiveProductId] = useState(config.adhesiveProductId ? String(config.adhesiveProductId) : '')
   const [groutProductId, setGroutProductId] = useState(config.groutProductId ? String(config.groutProductId) : '')
   const [adhesiveCoverage, setAdhesiveCoverage] = useState(String(config.adhesiveBagCoverageSqft))
-  const [groutKgPerSqft, setGroutKgPerSqft] = useState(String(config.groutKgPerSqft))
-
-  useEffect(() => {
-    idempotencyKey.current = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `quote-${Date.now()}`
-  }, [])
+  const [groutJointMm, setGroutJointMm] = useState(String(config.groutJointMm))
+  const [guideOpen, setGuideOpen] = useState(false)
+  const [activeFloor, setActiveFloor] = useState(0)
+  const floorCount = Math.max(1, Math.round(numOr(floors, 1)), ...spaces.map((s) => s.floorNo + 1))
 
   const effectiveConfig: EstimateConfig = useMemo(
     () => ({
       ...config,
       wastagePct: Math.max(0, Math.min(30, numOr(wastagePct, config.wastagePct))),
       adhesiveBagCoverageSqft: Math.max(1, numOr(adhesiveCoverage, config.adhesiveBagCoverageSqft)),
-      groutKgPerSqft: Math.max(0, numOr(groutKgPerSqft, config.groutKgPerSqft)),
+      groutJointMm: Math.max(0, numOr(groutJointMm, config.groutJointMm)),
       adhesiveProductId: adhesiveProductId ? Number(adhesiveProductId) : null,
       groutProductId: groutProductId ? Number(groutProductId) : null,
     }),
-    [adhesiveCoverage, adhesiveProductId, config, groutKgPerSqft, groutProductId, wastagePct],
+    [adhesiveCoverage, adhesiveProductId, config, groutJointMm, groutProductId, wastagePct],
   )
 
   const result = useMemo(() => computeEstimate(spaces, catalog, effectiveConfig), [catalog, effectiveConfig, spaces])
   const hasProducts = catalog.length > 0
+  const options = useMemo(() => (spaces.length > 0 ? buildBudgetOptions(spaces, catalog, effectiveConfig) : []), [catalog, effectiveConfig, spaces])
 
   const say = useCallback((text: string) => {
     setReply(text)
@@ -178,8 +164,10 @@ export function EstimatorWorkspace({
       if (parsed.houseWidthFt != null) setHouseWidthFt(String(parsed.houseWidthFt))
       if (parsed.spaces.length > 0) {
         setSpaces((prev) => [...prev, ...parsed.spaces])
-        setActiveSpaceId(parsed.spaces[0].id)
+        setActiveFloor(parsed.spaces[0].floorNo)
       }
+      // Cleared once used, so speaking again adds only the new rooms.
+      setDescription('')
       const msg = `${parsed.spaces.length} जगह जुड़ गईं${parsed.warnings.length > 0 ? ' — ' + parsed.warnings.join(' · ') : ''}`
       say(msg)
     },
@@ -187,13 +175,27 @@ export function EstimatorWorkspace({
   )
 
   const addRoom = useCallback((type: RoomType) => {
-    const space = makeSpace(type, { id: newId(), lengthFt: undefined, widthFt: undefined, assumed: true })
+    const space = { ...makeSpace(type, { id: newId(), lengthFt: undefined, widthFt: undefined, assumed: true }), floorNo: activeFloor }
     setSpaces((prev) => [...prev, space])
     setActiveSpaceId(space.id)
-  }, [])
+  }, [activeFloor])
+
+  function copySpace(space: SpaceInput, patch: Partial<SpaceInput>): SpaceInput {
+    return { ...structuredClone(space), id: newId(), ...patch }
+  }
+
+  function duplicateFloor() {
+    const target = floorCount
+    const copies = spaces.filter((s) => s.floorNo === activeFloor && s.type !== 'porch' && s.type !== 'parking').map((s) => copySpace(s, { floorNo: target }))
+    if (copies.length === 0) return
+    setSpaces((prev) => [...prev, ...copies])
+    setFloors(String(target + 1))
+    setActiveFloor(target)
+    say(`${floorName(target)} जोड़ दी`)
+  }
 
   function duplicateSpace(space: SpaceInput) {
-    const copy: SpaceInput = { ...space, id: newId(), name: `${space.name} (कॉपी)`, deductions: space.deductions.map((d) => ({ ...d })), stairs: space.stairs ? { ...space.stairs } : null }
+    const copy = copySpace(space, { name: `${space.name} (कॉपी)` })
     setSpaces((prev) => [...prev, copy])
     setActiveSpaceId(copy.id)
   }
@@ -222,11 +224,17 @@ export function EstimatorWorkspace({
       siteLocation: siteLocation || null,
       houseLengthFt: houseLengthFt ? numOr(houseLengthFt, 0) : null,
       houseWidthFt: houseWidthFt ? numOr(houseWidthFt, 0) : null,
-      floors: Math.max(1, Math.round(numOr(floors, 1))),
+      floors: Math.min(20, floorCount),
       wastagePct: effectiveConfig.wastagePct,
+      config: {
+        adhesiveProductId: effectiveConfig.adhesiveProductId,
+        groutProductId: effectiveConfig.groutProductId,
+        adhesiveBagCoverageSqft: effectiveConfig.adhesiveBagCoverageSqft,
+        groutJointMm: effectiveConfig.groutJointMm,
+      },
       spaces,
     }),
-    [customerId, customerMobile, customerName, effectiveConfig.wastagePct, floors, houseLengthFt, houseWidthFt, projectId, siteLocation, spaces, title],
+    [customerId, customerMobile, customerName, effectiveConfig, floorCount, houseLengthFt, houseWidthFt, projectId, siteLocation, spaces, title],
   )
 
   function save(status: 'draft' | 'quotation') {
@@ -256,16 +264,20 @@ export function EstimatorWorkspace({
   function convert() {
     setError(null)
     setNotice(null)
-    if (!projectId) {
-      setError('पहले कोटेशन सेव करें — फिर बिल बनाएगा')
-      return
-    }
+
     if (result.totals.totalCostPaise <= 0) {
       setError('पहले सामान चुनें — तभी बिल बनेगा')
       return
     }
     setConverting(true)
-    void convertProjectAction({ id: projectId, received: numOr(received, 0), paymentMethod: method, idempotencyKey: idempotencyKey.current })
+    // What is on screen is saved first, then billed; the server refuses if its total differs.
+    void saveHouseProjectAction({ ...payload, status: 'quotation' })
+      .then((saved) => {
+        if (!saved.ok) return saved
+        setProjectId(Number(saved.id))
+        setProjectNumber(String(saved.projectNumber))
+        return convertProjectAction({ id: saved.id, received: numOr(received, 0), paymentMethod: method, expectedTotalPaise: result.totals.totalCostPaise })
+      })
       .then((res) => {
         if (!res.ok) {
           setError(res.error)
@@ -310,9 +322,7 @@ export function EstimatorWorkspace({
           <VoiceButton
             onTranscript={(text) => {
               setHeard(text)
-              const combined = description.trim() ? `${description.trim()}। ${text}` : text
-              setDescription(combined)
-              applyParsed(combined)
+              applyParsed(text)
             }}
             label="मकान के बारे में बोलिए"
             hint="जैसे: मकान चालीस फीट लंबा और पैंतालीस फीट चौड़ा है। इसमें बारह बाई बारह के दो कमरे हैं…"
@@ -335,6 +345,11 @@ export function EstimatorWorkspace({
               बोलना साफ करें
             </button>
           </div>
+          {spaces.length > 0 ? (
+            <button type="button" onClick={() => setGuideOpen(true)} className={goldBtn}>
+              <MessageCircleQuestion className="size-6" aria-hidden="true" /> बाकी नाप एक-एक करके बताएं
+            </button>
+          ) : null}
           {heard || reply ? (
             <div aria-live="polite" className="flex flex-col gap-1 rounded-2xl bg-lux-card px-4 py-3 text-[14px]">
               {heard ? <p className="text-lux-muted"><span className="font-bold text-lux-ink">आपने कहा:</span> {heard}</p> : null}
@@ -348,7 +363,17 @@ export function EstimatorWorkspace({
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
         {/* Spaces */}
         <div className="flex min-w-0 flex-col gap-5">
-          <SectionCard title="कमरे और जगहें" subtitle="जोड़ने के लिए नीचे टाइल दबाएं — फिर नाप और प्रोडक्ट भरें">
+          <SectionCard title="कमरे और जगहें">
+            <div className="no-scrollbar -mx-1 mb-3 flex gap-2 overflow-x-auto px-1" role="group" aria-label="मंज़िल">
+              {Array.from({ length: floorCount }, (_, n) => (
+                <button key={n} type="button" aria-pressed={activeFloor === n} onClick={() => setActiveFloor(n)} className={activeFloor === n ? 'min-h-12 shrink-0 rounded-full bg-lux-ink px-5 text-[14.5px] font-bold text-white' : 'min-h-12 shrink-0 rounded-full border border-lux-line bg-lux-card px-5 text-[14.5px] font-bold text-lux-ink'}>
+                  {floorName(n)} <span className="tabular-nums opacity-70">{spaces.filter((s) => s.floorNo === n).length}</span>
+                </button>
+              ))}
+              <button type="button" onClick={duplicateFloor} disabled={!spaces.some((s) => s.floorNo === activeFloor)} className="inline-flex min-h-12 shrink-0 items-center gap-2 rounded-full bg-lux-gold-soft px-5 text-[14.5px] font-bold text-lux-ink disabled:opacity-50">
+                <Layers className="size-5" aria-hidden="true" /> ऊपर वैसी ही मंज़िल
+              </button>
+            </div>
             <div className="flex flex-wrap gap-2">
               {QUICK_ROOMS.map((type) => (
                 <button key={type} type="button" onClick={() => addRoom(type)} className="inline-flex min-h-12 items-center gap-1.5 rounded-2xl border border-lux-line bg-lux-card px-4 text-[14.5px] font-bold text-lux-ink hover:border-lux-gold hover:bg-lux-gold-soft">
@@ -382,7 +407,7 @@ export function EstimatorWorkspace({
               <p className="mt-4 rounded-2xl border border-dashed border-lux-line px-4 py-8 text-center text-[15px] text-lux-muted">अभी कोई कमरा नहीं — ऊपर से जोड़ें या माइक दबाकर बोलिए</p>
             ) : (
               <ul className="mt-4 flex flex-col gap-3">
-                {spaces.map((space) => {
+                {spaces.filter((s) => s.floorNo === activeFloor).map((space) => {
                   const comp = result.spaces.find((s) => s.id === space.id)
                   const open = activeSpaceId === space.id
                   const preset = ROOM_PRESETS[space.type]
@@ -425,7 +450,7 @@ export function EstimatorWorkspace({
                                 onChange={(e) => {
                                   const nextType = e.target.value as RoomType
                                   const next = makeSpace(nextType, { id: space.id, name: space.name, lengthFt: space.lengthFt, widthFt: space.widthFt, assumed: space.assumed })
-                                  setSpaces((prev) => prev.map((s) => (s.id === space.id ? { ...next, floorProductId: s.floorProductId, wallProductId: s.wallProductId, skirtingProductId: s.skirtingProductId, counterProductId: s.counterProductId, backsplashProductId: s.backsplashProductId, deductions: s.deductions } : s)))
+                                  setSpaces((prev) => prev.map((s) => (s.id === space.id ? { ...next, floorNo: s.floorNo, sections: s.sections, floorProductId: s.floorProductId, wallProductId: s.wallProductId, skirtingProductId: s.skirtingProductId, counterProductId: s.counterProductId, backsplashProductId: s.backsplashProductId, deductions: s.deductions } : s)))
                                 }}
                               >
                                 {ROOM_TYPE_KEYS.map((key) => (
@@ -445,6 +470,34 @@ export function EstimatorWorkspace({
                                 <ProductSelect products={catalog} label="फर्श का प्रोडक्ट" value={space.floorProductId} onChange={(v) => updateSpace(space.id, { floorProductId: v })} />
                               </div>
                             ) : null}
+                            <details className="mt-2">
+                              <summary className="min-h-11 cursor-pointer py-2.5 text-[14px] font-bold text-lux-violet">कमरा टेढ़ा या L आकार का है</summary>
+                              <p className="text-[12.5px] text-lux-muted">L आकार: पूरी लंबाई-चौड़ाई भरें, फिर जो कोना नहीं है उसे “काटें”।</p>
+                              <ul className="mt-2 flex flex-col gap-2">
+                                {space.sections.map((sec, i) => {
+                                  const patch = (p: Partial<typeof sec>) => updateSpace(space.id, { sections: space.sections.map((x, j) => (j === i ? { ...x, ...p } : x)) })
+                                  return (
+                                    <li key={i} className="grid grid-cols-[auto_1fr_1fr_auto] items-end gap-2">
+                                      <button type="button" onClick={() => patch({ kind: sec.kind === 'cut' ? 'add' : 'cut' })} className={`h-12 rounded-2xl px-3 text-[13.5px] font-bold ${sec.kind === 'cut' ? 'bg-lux-rose-soft text-lux-rose' : 'bg-lux-green-soft text-lux-green'}`}>{sec.kind === 'cut' ? '− काटें' : '+ जोड़ें'}</button>
+                                      <SmallNumber label="लंबाई" value={sec.lengthFt} onChange={(v) => patch({ lengthFt: v })} />
+                                      <SmallNumber label="चौड़ाई" value={sec.widthFt} onChange={(v) => patch({ widthFt: v })} />
+                                      <button type="button" aria-label="हिस्सा हटाएं" onClick={() => updateSpace(space.id, { sections: space.sections.filter((_, j) => j !== i) })} className="inline-flex size-12 items-center justify-center rounded-full text-lux-rose"><Trash2 className="size-5" aria-hidden="true" /></button>
+                                    </li>
+                                  )
+                                })}
+                              </ul>
+                              <div className="mt-2 flex gap-2">
+                                {(['cut', 'add'] as const).map((kind) => (
+                                  <button key={kind} type="button" onClick={() => updateSpace(space.id, { sections: [...space.sections, { kind, lengthFt: 3, widthFt: 3 }] })} className={secondaryBtn}>{kind === 'cut' ? 'कोना काटें' : 'हिस्सा जोड़ें'}</button>
+                                ))}
+                              </div>
+                              <label className="mt-3 flex items-center gap-3 text-[14px] font-bold text-lux-ink">इस कमरे की बर्बादी
+                                <select className={`${selectCls} flex-1`} value={space.wastagePct ?? ''} onChange={(e) => updateSpace(space.id, { wastagePct: e.target.value === '' ? null : Number(e.target.value) })}>
+                                  <option value="">पूरे मकान जैसी ({effectiveConfig.wastagePct}%)</option>
+                                  {[5, 8, 10, 12, 15].map((n) => <option key={n} value={n}>{n}%</option>)}
+                                </select>
+                              </label>
+                            </details>
                           </div>
 
                           {/* Wall */}
@@ -467,6 +520,25 @@ export function EstimatorWorkspace({
                                 <ProductSelect products={catalog} label="दीवार का प्रोडक्ट" value={space.wallProductId} onChange={(v) => updateSpace(space.id, { wallProductId: v })} />
                               </div>
                             ) : null}
+                            {space.wallMode !== 'none' && space.type !== 'exterior' ? (
+                              <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="कौन सी दीवार">
+                                {['लंबी 1', 'लंबी 2', 'छोटी 1', 'छोटी 2'].map((name, i) => (
+                                  <button key={name} type="button" aria-pressed={space.wallSides[i]} onClick={() => updateSpace(space.id, { wallSides: space.wallSides.map((on, j) => (j === i ? !on : on)) as SpaceInput['wallSides'] })} className={space.wallSides[i] ? 'min-h-12 flex-1 rounded-2xl bg-lux-ink px-3 text-[13.5px] font-bold text-white' : 'min-h-12 flex-1 rounded-2xl border border-lux-line px-3 text-[13.5px] font-bold text-lux-muted line-through'}>{name}</button>
+                                ))}
+                              </div>
+                            ) : null}
+                            {space.accents.map((accent, i) => {
+                              const patch = (p: Partial<typeof accent>) => updateSpace(space.id, { accents: space.accents.map((x, j) => (j === i ? { ...x, ...p } : x)) })
+                              return (
+                                <div key={i} className="mt-3 grid grid-cols-[1fr_1fr_auto] items-end gap-2 rounded-2xl border border-lux-line p-3">
+                                  <SmallNumber label="डिज़ाइन चौड़ाई" value={accent.widthFt} onChange={(v) => patch({ widthFt: v })} step={0.5} />
+                                  <SmallNumber label="डिज़ाइन ऊँचाई" value={accent.heightFt} onChange={(v) => patch({ heightFt: v })} step={0.5} />
+                                  <button type="button" aria-label="डिज़ाइन हटाएं" onClick={() => updateSpace(space.id, { accents: space.accents.filter((_, j) => j !== i) })} className="inline-flex size-12 items-center justify-center rounded-full text-lux-rose"><Trash2 className="size-5" aria-hidden="true" /></button>
+                                  <div className="col-span-3"><ProductSelect products={catalog} label="डिज़ाइन टाइल" value={accent.productId} onChange={(v) => patch({ productId: v })} /></div>
+                                </div>
+                              )
+                            })}
+                            <button type="button" onClick={() => updateSpace(space.id, { accents: [...space.accents, { label: '', widthFt: 4, heightFt: 7, productId: null }] })} className={`${secondaryBtn} mt-3`}><Plus className="size-4" aria-hidden="true" /> शावर / डिज़ाइन दीवार</button>
                             {comp && space.wallMode !== 'none' ? (
                               <p className="mt-2 text-[12.5px] font-semibold text-lux-muted">दीवार: {Math.round(comp.wallGrossSqft)} − दरवाज़े/खिड़की {Math.round(comp.wallDeductionSqft)} = {Math.round(comp.wallNetSqft)} वर्ग फुट</p>
                             ) : null}
@@ -531,6 +603,7 @@ export function EstimatorWorkspace({
                                   <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-3">
                                     <SmallNumber label="प्लेटफॉर्म लंबाई (फुट)" value={space.counterLengthFt} onChange={(v) => updateSpace(space.id, { counterLengthFt: v })} step={0.5} />
                                     <SmallNumber label="प्लेटफॉर्म चौड़ाई (फुट)" value={space.counterWidthFt} onChange={(v) => updateSpace(space.id, { counterWidthFt: v })} step={0.5} />
+                                    <SmallNumber label="सिंक कटाई (वर्ग फुट)" value={space.sinkSqft} onChange={(v) => updateSpace(space.id, { sinkSqft: v })} step={0.5} />
                                     <div className="col-span-2 sm:col-span-1">
                                       <ProductSelect products={catalog} label="प्लेटफॉर्म प्रोडक्ट" value={space.counterProductId} onChange={(v) => updateSpace(space.id, { counterProductId: v })} />
                                     </div>
@@ -632,6 +705,26 @@ export function EstimatorWorkspace({
             {!hasProducts ? <p className="rounded-2xl bg-white/10 px-4 py-3 text-[13px] font-semibold text-white/85">दुकान में अभी भाव वाले प्रोडक्ट नहीं हैं — पहले सामान जोड़ें, तभी रुपये का हिसाब बनेगा। क्षेत्रफल का हिसाब तैयार है।</p> : null}
           </section>
 
+          {options.length > 0 ? (
+            <SectionCard title="तीन दाम, आप चुनें">
+              <div className="grid grid-cols-3 gap-2">
+                {options.map((option) => {
+                  const cover = catalog.find((p) => p.id === option.result.materials[0]?.productId && (p.variantId ?? null) === option.result.materials[0]?.variantId)
+                  return (
+                    <button key={option.tier} type="button" onClick={() => { setSpaces(option.spaces); say(`${TIER_LABEL[option.tier]} सामान लगाया। कुल ${Math.round(option.result.totals.totalCostPaise / 100)} रुपये`) }} className="overflow-hidden rounded-[22px] border-2 border-lux-line bg-lux-card text-left hover:border-lux-gold">
+                      <ProductPhoto product={cover} className="aspect-square w-full rounded-none" />
+                      <span className="block p-2.5">
+                        <span className="block text-[15px] font-extrabold text-lux-ink">{TIER_LABEL[option.tier]}</span>
+                        <span className="block text-[16px] font-extrabold tabular-nums text-lux-gold">{formatINR(Math.round(option.result.totals.totalCostPaise / 100))}</span>
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+              {options.length < 3 ? <p className="mt-3 text-[13px] font-semibold text-lux-muted">दुकान में भाव वाले कम सामान हैं, इसलिए {options.length} ही विकल्प बने।</p> : null}
+            </SectionCard>
+          ) : null}
+
           <SectionCard title="सामान की सूची" subtitle="प्रोडक्ट चुनने पर मात्रा, बॉक्स और रुपये अपने आप बनते हैं">
             {result.materials.length === 0 ? (
               <p className="rounded-2xl border border-dashed border-lux-line px-4 py-6 text-center text-[14px] text-lux-muted">अभी किसी जगह में प्रोडक्ट नहीं चुना गया।</p>
@@ -646,6 +739,7 @@ export function EstimatorWorkspace({
                         {m.boxes != null ? ` · ${m.boxes} बॉक्स` : ''}
                         {m.pieces != null && m.boxes == null ? ` · ${m.pieces} नग` : m.pieces != null ? ` · ${m.pieces} नग` : ''}
                         {m.coverageSqft != null ? ` · ${Math.round(m.coverageSqft)} वर्ग फुट` : ''}
+                        {m.remainingSqft ? ` · बचेगा ≈ ${Math.round(m.remainingSqft)} वर्ग फुट` : ''}
                       </span>
                       <span className="mt-0.5 block text-[12px] text-lux-muted">{m.surfaces.length} जगह · ₹{m.rate}/{UNIT_LABELS[m.pricingUnit].short}</span>
                     </span>
@@ -699,31 +793,15 @@ export function EstimatorWorkspace({
                 <Field label="एक बैग से वर्ग फुट" hint="20 किलो बैग, 3 मिमी बेड">
                   <input className={inputCls} inputMode="decimal" value={adhesiveCoverage} onChange={(e) => setAdhesiveCoverage(e.target.value)} />
                 </Field>
-                <Field label="ग्राउट किलो प्रति वर्ग फुट">
-                  <input className={inputCls} inputMode="decimal" value={groutKgPerSqft} onChange={(e) => setGroutKgPerSqft(e.target.value)} />
+                <Field label="टाइल के बीच जोड़ (मिमी)">
+                  <input className={inputCls} inputMode="decimal" value={groutJointMm} onChange={(e) => setGroutJointMm(e.target.value)} />
                 </Field>
-                <label className="col-span-2 flex flex-col gap-1.5">
-                  <span className="text-[13px] font-bold text-lux-ink">एडहेसिव का प्रोडक्ट (भाव के लिए)</span>
-                  <select className={selectCls} value={adhesiveProductId} onChange={(e) => setAdhesiveProductId(e.target.value)}>
-                    <option value="">— नहीं —</option>
-                    {catalog.filter((p) => p.variantId == null).map((p) => (
-                      <option key={p.id} value={p.id}>{p.hindiName || p.name} · ₹{p.sellingPrice}/{UNIT_LABELS[p.pricingUnit].short}</option>
-                    ))}
-                  </select>
-                </label>
-                <label className="col-span-2 flex flex-col gap-1.5">
-                  <span className="text-[13px] font-bold text-lux-ink">ग्राउट का प्रोडक्ट (भाव के लिए)</span>
-                  <select className={selectCls} value={groutProductId} onChange={(e) => setGroutProductId(e.target.value)}>
-                    <option value="">— नहीं —</option>
-                    {catalog.filter((p) => p.variantId == null).map((p) => (
-                      <option key={p.id} value={p.id}>{p.hindiName || p.name} · ₹{p.sellingPrice}/{UNIT_LABELS[p.pricingUnit].short}</option>
-                    ))}
-                  </select>
-                </label>
+                <div className="col-span-2"><ProductSelect products={catalog.filter((p) => p.variantId == null)} label="एडहेसिव" value={adhesiveProductId || null} onChange={(v) => setAdhesiveProductId(v ?? '')} /></div>
+                <div className="col-span-2"><ProductSelect products={catalog.filter((p) => p.variantId == null)} label="ग्राउट" value={groutProductId || null} onChange={(v) => setGroutProductId(v ?? '')} /></div>
                 <p className="col-span-2 text-[12px] text-lux-muted">यहाँ बदला हुआ हिसाब इसी बार लगेगा और सेव करते समय प्रोजेक्ट में भी रहेगा।</p>
               </div>
             ) : (
-              <p className="text-[13px] text-lux-muted">बर्बादी {effectiveConfig.wastagePct}% · एडहेसिव 1 बैग ≈ {effectiveConfig.adhesiveBagCoverageSqft} वर्ग फुट · ग्राउट {effectiveConfig.groutKgPerSqft} किलो प्रति वर्ग फुट</p>
+              <p className="text-[13px] text-lux-muted">बर्बादी {effectiveConfig.wastagePct}% · एडहेसिव 1 बैग ≈ {effectiveConfig.adhesiveBagCoverageSqft} वर्ग फुट · जोड़ {effectiveConfig.groutJointMm} मिमी</p>
             )}
           </SectionCard>
 
@@ -765,6 +843,10 @@ export function EstimatorWorkspace({
               </button>
             </div>
 
+            {projectId ? (
+              <Link href={`/admin/estimator/${projectId}/quotation`} className={`${goldBtn} mt-3 w-full`}><FileText className="size-5" aria-hidden="true" /> कोटेशन देखें / प्रिंट / भेजें</Link>
+            ) : null}
+
             <div className="mt-4 rounded-2xl bg-lux-gold-soft/60 p-4">
               <p className="flex items-center gap-2 text-[15px] font-extrabold text-lux-ink"><House className="size-5 text-lux-gold" aria-hidden="true" /> कोटेशन मंज़ूर हुआ? बिल बनाइए</p>
               <p className="mt-1 text-[12.5px] leading-relaxed text-lux-muted">बिल बनने पर ही स्टॉक घटेगा — कोटेशन या ड्राफ्ट से स्टॉक नहीं घटता।</p>
@@ -794,6 +876,7 @@ export function EstimatorWorkspace({
           </SectionCard>
         </div>
       </div>
+      <GuidedQuestions open={guideOpen} spaces={spaces} onApply={(id, change) => setSpaces((prev) => prev.map((s) => (s.id === id ? change(s) : s)))} onClose={() => setGuideOpen(false)} />
     </div>
   )
 }
