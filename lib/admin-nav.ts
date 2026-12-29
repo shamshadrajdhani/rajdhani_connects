@@ -31,7 +31,7 @@ export const REWARD_SECTIONS: RewardSection[] = [
   { slug: 'rules', label: 'Reward Rules', legacyTab: 'rules', icon: ScrollText, description: 'Define how contractors earn points and tokens from referred sales.' },
   { slug: 'activities', label: 'Sales', legacyTab: 'activities', icon: ClipboardList, description: 'Add, approve, and review contractor referred sales.' },
   { slug: 'points-tokens', label: 'Points & Tokens', legacyTab: 'points', icon: Coins, description: 'Contractor balances, manual adjustments, and the reward ledger.' },
-  { slug: 'catalogue', label: 'Product Catalogue', legacyTab: 'catalogue', icon: Package, description: 'Product categories and products shown in the contractor app, and used to auto-fill sales and rules.' },
+  { slug: 'catalogue', label: 'Product Rewards', legacyTab: 'catalogue', icon: Package, description: 'Which shop products contractors see in their app and the points each one earns. Prices and stock are managed in Products.' },
   { slug: 'cart-requests', label: 'Cart Requests', legacyTab: 'cart-requests', icon: ShoppingCart, description: 'Products contractors added to their cart and sent to the store.' },
   { slug: 'gifts', label: 'Gift Catalogue', legacyTab: 'gifts', icon: Gift, description: 'Gifts contractors can claim with their points and tokens.' },
   { slug: 'redemptions', label: 'Redemption Requests', legacyTab: 'redemptions', icon: PackageCheck, description: 'Process gift claims from request through to handover.' },

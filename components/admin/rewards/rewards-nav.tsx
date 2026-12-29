@@ -4,7 +4,7 @@ import { REWARD_SECTIONS, rewardHref } from '@/lib/admin-nav'
 import { cn } from '@/lib/utils'
 
 const HINDI: Record<string, string> = {
-  overview: 'सब एक नज़र में', rules: 'इनाम के नियम', activities: 'बिक्री', 'points-tokens': 'पॉइंट', catalogue: 'ऐप का सामान',
+  overview: 'सब एक नज़र में', rules: 'इनाम के नियम', activities: 'बिक्री', 'points-tokens': 'पॉइंट', catalogue: 'सामान के पॉइंट',
   'cart-requests': 'कार्ट', gifts: 'गिफ्ट', redemptions: 'गिफ्ट माँगे', referrals: 'जोड़े लोग', offers: 'ऑफर',
   'app-content': 'ऐप की बातें', notifications: 'सूचना', reports: 'रिपोर्ट', configuration: 'सेटिंग',
 }

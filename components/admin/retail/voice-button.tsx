@@ -16,6 +16,7 @@ export function VoiceButton({
   className,
   compact = false,
   review = false,
+  primary = false,
 }: {
   onTranscript: (transcript: string) => void
   label?: string
@@ -23,6 +24,8 @@ export function VoiceButton({
   className?: string
   compact?: boolean
   review?: boolean
+  /** The page's main microphone; the shell's floating mic button presses this one. */
+  primary?: boolean
 }) {
   const [heard, setHeard] = useState<string | null>(null)
   const { listening, interim, status, error, start, stop } = useHindiVoice({
@@ -43,6 +46,7 @@ export function VoiceButton({
         type="button"
         onClick={listening ? stop : begin}
         aria-pressed={listening}
+        data-voice-primary={primary ? '' : undefined}
         className={cn(
           'group flex w-full items-center gap-3 rounded-full bg-lux-ink text-left text-white shadow-[0_18px_40px_-22px_rgba(24,24,27,0.9)] transition-transform active:scale-[0.99] focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-lux-violet',
           compact ? 'min-h-14 px-2.5 pr-4' : 'min-h-16 px-3 pr-5',
