@@ -15,7 +15,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
     <BillingWorkspace
       key={draft?.draftKey ?? 'new'}
       products={products}
-      categories={categories.filter((c) => c.status === 'active').map((c) => ({ id: c.id, slug: c.slug, name: c.name, hindiName: c.hindiName }))}
+      categories={categories.filter((c) => c.status === 'active').map((c) => ({ id: c.id, slug: c.slug, name: c.name, hindiName: c.hindiName, imageUrl: c.imageUrl }))}
       customers={customers.map((c) => ({ id: c.id, name: c.name, mobile: c.mobile }))}
       defaultTaxRatePct={settings.taxEnabled ? settings.defaultTaxRatePct : null}
       initialProductId={Number.isInteger(productId) && productId > 0 ? productId : null}
