@@ -1,11 +1,9 @@
 import Link from 'next/link'
-import { ChevronDown, PackagePlus, TriangleAlert } from 'lucide-react'
+import { ChevronDown, PackageCheck, PackagePlus, PackageX, TriangleAlert } from 'lucide-react'
 import { StockForm } from '@/components/admin/retail/stock-form'
 import { formatIstDateTime } from '@/lib/retail/dates'
 import { UNIT_LABELS } from '@/lib/retail/types'
-import { ShopVoice } from '@/components/admin/retail/shop-voice'
-import { listCustomers } from '@/lib/server/customers'
-import { listSellableProducts, listInventory, listStockMovements, movementLabel, type InventoryRow } from '@/lib/server/retail-products'
+import { listInventory, listStockMovements, movementLabel, type InventoryRow } from '@/lib/server/retail-products'
 import { cn } from '@/lib/utils'
 
 export const metadata = { title: 'स्टॉक — Rajdhani Admin' }
@@ -53,7 +51,7 @@ function StockRow({ row }: { row: InventoryRow }) {
 export default async function InventoryPage({ searchParams }: { searchParams: Promise<{ filter?: string; category?: string }> }) {
   const { filter, category } = await searchParams
   const activeFilter = filter === 'low' || filter === 'out' ? filter : 'all'
-  const [inventory, movements, products, customers] = await Promise.all([listInventory(), listStockMovements(undefined, 40), listSellableProducts(), listCustomers()])
+  const [inventory, movements] = await Promise.all([listInventory(), listStockMovements(undefined, 40)])
   const categories = [...new Set(inventory.map((r) => r.categoryName).filter((c): c is string => Boolean(c)))].map((name) => {
     const items = inventory.filter((r) => r.categoryName === name)
     return { name, image: items.find((r) => r.imageUrl)?.imageUrl ?? null, total: items.length, trouble: items.filter((r) => r.status !== 'ok').length }
@@ -88,7 +86,27 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
         </Link>
       </header>
 
-      <ShopVoice products={products} customers={customers.map((c) => ({ id: c.id, name: c.name, mobile: c.mobile }))} examples={['क्या खत्म हो गया?', ...products.slice(0, 1).flatMap((p) => [`${p.hindiName || p.name} का स्टॉक बताओ`])]} />
+      <section aria-label="स्टॉक का हाल" className="grid grid-cols-3 gap-2.5">
+        {[
+          { value: 'all', label: 'उपलब्ध माल', count: counts.all - counts.out, icon: PackageCheck, tone: 'bg-lux-green-soft text-lux-green' },
+          { value: 'low', label: 'कम माल', count: counts.low, icon: TriangleAlert, tone: 'bg-lux-amber-soft text-lux-amber' },
+          { value: 'out', label: 'खत्म माल', count: counts.out, icon: PackageX, tone: 'bg-lux-rose-soft text-lux-rose' },
+        ].map((s) => (
+          <Link
+            key={s.value}
+            href={href({ filter: s.value })}
+            scroll={false}
+            aria-current={activeFilter === s.value ? 'true' : undefined}
+            className={cn('flex min-h-24 flex-col justify-between gap-2 rounded-[22px] p-3.5 transition-transform active:scale-[0.98] focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-lux-violet', s.tone, activeFilter === s.value && 'ring-2 ring-current')}
+          >
+            <s.icon className="size-6" aria-hidden="true" />
+            <span>
+              <span className="block text-[26px] font-extrabold leading-none tabular-nums text-lux-ink">{s.count}</span>
+              <span className="mt-1 block text-[13px] font-bold">{s.label}</span>
+            </span>
+          </Link>
+        ))}
+      </section>
 
       <nav aria-label="श्रेणी" className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
         {categories.map((c) => (

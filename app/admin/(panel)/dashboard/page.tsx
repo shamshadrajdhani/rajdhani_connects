@@ -33,13 +33,6 @@ export default async function AdminDashboardPage() {
       }}
       products={products}
       customers={customers.map((c) => ({ id: c.id, name: c.name, mobile: c.mobile }))}
-      recentBills={summary.recentInvoices.map((invoice) => ({
-        id: invoice.id,
-        invoiceNumber: invoice.invoiceNumber,
-        customerName: invoice.customerName,
-        totalAmount: invoice.totalAmount,
-        paymentStatus: invoice.paymentStatus,
-      }))}
     />
   )
 }

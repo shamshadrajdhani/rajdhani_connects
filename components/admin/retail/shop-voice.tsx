@@ -16,7 +16,7 @@ import { VoiceButton } from './voice-button'
 type Change = Extract<ShopCommand, { type: 'stock_change' | 'record_payment' }>
 
 /** The shop's microphone: opens screens, answers questions, and changes stock or money only after ✓. */
-export function ShopVoice({ products, customers, examples }: { products: RetailProduct[]; customers: Pick<CustomerRecord, 'id' | 'name' | 'mobile'>[]; examples: string[] }) {
+export function ShopVoice({ products, customers, examples, hero = false }: { products: RetailProduct[]; customers: Pick<CustomerRecord, 'id' | 'name' | 'mobile'>[]; examples: string[]; hero?: boolean }) {
   const router = useRouter()
   const [heard, setHeard] = useState('')
   const [answer, setAnswer] = useState('')
@@ -99,17 +99,26 @@ export function ShopVoice({ products, customers, examples }: { products: RetailP
   const changeProduct = change?.type === 'stock_change' ? products.find((p) => p.id === change.productId && (p.variantId ?? null) === change.variantId) : null
 
   return (
-    <section id="voice" aria-label="आवाज़ से काम" className="scroll-mt-24 rounded-[28px] border border-lux-line bg-lux-card p-3 sm:p-4">
-      <VoiceButton primary onTranscript={handle} label="दबाकर बोलिए" hint={examples[0]} />
-      <div className="no-scrollbar mt-3 flex gap-2 overflow-x-auto pb-0.5" role="group" aria-label="उदाहरण">
+    <section id="voice" aria-label="आवाज़ से काम" className={hero ? 'flex flex-col gap-1' : 'scroll-mt-24 rounded-[28px] border border-lux-line bg-lux-card p-3 sm:p-4'}>
+      {hero ? (
+        <div className="rounded-[28px] border border-lux-line bg-lux-card px-4 py-8">
+          <VoiceButton hero primary onTranscript={handle} label="दबाकर बोलिए" hint={`जैसे: “${examples[0]}”`} />
+        </div>
+      ) : (
+        <VoiceButton primary onTranscript={handle} label="दबाकर बोलिए" hint={examples[0]} />
+      )}
+      {hero ? <h2 className="mt-4 px-1 text-[15px] font-extrabold text-lux-ink">ऐसे बोल सकते हैं</h2> : null}
+      <div className={hero ? 'mt-2 flex flex-wrap gap-2' : 'no-scrollbar mt-3 flex gap-2 overflow-x-auto pb-0.5'} role="group" aria-label="उदाहरण">
         {examples.map((example) => (
           <button key={example} type="button" onClick={() => handle(example)} className="min-h-12 shrink-0 whitespace-nowrap rounded-full border border-lux-line bg-lux-canvas px-4 text-[14px] font-semibold text-lux-ink hover:bg-lux-gold-soft">{example}</button>
         ))}
       </div>
       {heard || answer ? (
-        <div aria-live="polite" className="mt-3 rounded-2xl bg-lux-canvas px-4 py-3">
-          <p className="text-[13.5px] text-lux-muted">आपने कहा: {heard}</p>
-          {answer ? <p className="mt-1 text-[17px] font-bold leading-snug text-lux-ink">{answer}</p> : null}
+        <div aria-live="polite" className={hero ? 'mt-3 rounded-[24px] border border-lux-line bg-lux-card px-5 py-4' : 'mt-3 rounded-2xl bg-lux-canvas px-4 py-3'}>
+          {hero ? <p className="text-[12.5px] font-bold text-lux-muted">आपने कहा</p> : null}
+          <p className={hero ? 'text-[18px] font-bold text-lux-ink' : 'text-[13.5px] text-lux-muted'}>{hero ? heard : `आपने कहा: ${heard}`}</p>
+          {hero && answer ? <p className="mt-3 border-t border-lux-line pt-3 text-[12.5px] font-bold text-lux-muted">जवाब</p> : null}
+          {answer ? <p className={hero ? 'text-[19px] font-extrabold leading-snug text-lux-violet-strong' : 'mt-1 text-[17px] font-bold leading-snug text-lux-ink'}>{answer}</p> : null}
           {link ? <Link href={link} className="mt-2 inline-flex min-h-12 items-center gap-2 font-bold text-lux-violet">पूरा देखें <ArrowRight className="size-5" aria-hidden="true" /></Link> : null}
         </div>
       ) : null}
