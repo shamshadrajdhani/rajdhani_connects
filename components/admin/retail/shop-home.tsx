@@ -12,11 +12,7 @@ import { ShopVoice } from './shop-voice'
 
 const EXAMPLES = ['नया बिल बनाओ', 'आज की बिक्री दिखाओ', 'क्या खत्म हो गया?', 'मकान का हिसाब लगाओ', 'व्हाइट मार्बल का भाव बताओ']
 
-const hindiDate = () =>
-  new Intl.DateTimeFormat('hi-IN', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Asia/Kolkata' }).format(new Date())
-
 export function ShopHome({
-  adminName,
   shopName,
   summary,
   products,
@@ -38,35 +34,24 @@ export function ShopHome({
   customers: Pick<CustomerRecord, 'id' | 'name' | 'mobile'>[]
   recentBills: { id: number; invoiceNumber: string; customerName: string | null; totalAmount: number; paymentStatus: string }[]
 }) {
-  const firstName = adminName.split(' ')[0] || adminName
   const stockIssues = summary.outOfStockCount + summary.lowStockCount
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 sm:gap-6 lg:max-w-none">
-      <header className="flex flex-col gap-0.5">
-        <p className="text-[15px] font-semibold text-lux-muted" suppressHydrationWarning>{hindiDate()}</p>
-        <h1 className="text-balance text-[28px] font-extrabold leading-tight tracking-tight text-lux-ink sm:text-4xl">
-          नमस्ते, {firstName}
-        </h1>
-        <p className="text-[15px] font-bold text-lux-violet">{shopName}</p>
-      </header>
+      <h1 className="sr-only">{shopName} — होम</h1>
 
       <HomeSearch products={products} customers={customers} />
 
       <div className="grid gap-5 lg:grid-cols-[1.15fr_1fr] lg:items-start">
-        <div className="flex flex-col gap-5">
-          <section aria-labelledby="money-heading" className="rounded-[28px] bg-lux-violet-strong p-5 text-lux-card shadow-[0_24px_48px_-28px_rgba(28,32,84,0.9)] sm:p-6">
+        <div className="flex flex-col gap-4">
+          <section aria-labelledby="money-heading" className="rounded-[22px] bg-lux-violet-strong px-4 py-3.5 text-lux-card shadow-[0_18px_36px_-26px_rgba(28,32,84,0.9)]">
             <h2 id="money-heading" className="sr-only">आज का पैसा</h2>
-            <div className="grid grid-cols-2 gap-x-4 gap-y-5">
-              <Money label="आज की बिक्री" value={formatINR(summary.todaySales)} sub={`${summary.todayInvoiceCount} बिल`} big />
-              <Money label="कमाई" unavailable />
+            <div className="grid grid-cols-3 divide-x divide-lux-card/15">
+              <Money label="आज की बिक्री" value={formatINR(summary.todaySales)} sub={`${summary.todayInvoiceCount} बिल`} />
+              <Money label="आज जमा" value={formatINR(summary.todayReceived)} sub="नकद + ऑनलाइन" />
               <Money label="लेना बाकी" value={formatINR(summary.outstanding)} sub="ग्राहकों से" href="/admin/accounts" />
-              <Money label="गल्ले में" unavailable />
             </div>
-            <p className="mt-5 flex items-center justify-between gap-3 rounded-2xl bg-lux-card/10 px-4 py-3 text-[14px] font-semibold">
-              <span>आज जमा हुए (नकद + ऑनलाइन)</span>
-              <span className="text-[17px] font-extrabold tabular-nums text-lux-gold-bright">{formatINR(summary.todayReceived)}</span>
-            </p>
+            <p className="mt-3 border-t border-lux-card/15 pt-2.5 text-[12.5px] font-semibold opacity-70">कमाई और गल्ले का हिसाब: अभी उपलब्ध नहीं</p>
           </section>
 
           <div className="grid grid-cols-2 gap-3">
@@ -186,21 +171,18 @@ function PaymentStatus({ status }: { status: string }) {
   return <span className="inline-flex items-center gap-1 text-[12.5px] font-bold text-lux-rose"><AlertTriangle className="size-3.5" aria-hidden="true" />उधार</span>
 }
 
-function Money({ label, value, sub, big, href, unavailable }: { label: string; value?: string; sub?: string; big?: boolean; href?: string; unavailable?: boolean }) {
+function Money({ label, value, sub, href }: { label: string; value: string; sub?: string; href?: string }) {
   const body = (
     <>
-      <span className="block text-[14px] font-semibold opacity-80">{label}</span>
-      {unavailable ? (
-        <span className="mt-1 block text-[15px] font-bold opacity-70">अभी उपलब्ध नहीं</span>
-      ) : (
-        <span className={`mt-1 block font-extrabold leading-none tabular-nums tracking-tight ${big ? 'text-[30px] sm:text-[34px]' : 'text-[24px] sm:text-[28px]'}`}>{value}</span>
-      )}
-      {sub ? <span className="mt-1 block text-[12.5px] opacity-75">{sub}</span> : null}
+      <span className="block truncate text-[12.5px] font-semibold opacity-80">{label}</span>
+      <span className="mt-0.5 block truncate text-[19px] font-extrabold leading-tight tabular-nums tracking-tight sm:text-[22px]">{value}</span>
+      {sub ? <span className="block truncate text-[11.5px] opacity-70">{sub}</span> : null}
     </>
   )
+  const cls = 'min-w-0 px-2 first:pl-0 last:pr-0'
   return href ? (
-    <Link href={href} className="rounded-2xl focus-visible:outline-4 focus-visible:outline-offset-4 focus-visible:outline-lux-gold-bright">{body}</Link>
+    <Link href={href} className={`${cls} rounded-xl focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-lux-gold-bright`}>{body}</Link>
   ) : (
-    <div>{body}</div>
+    <div className={cls}>{body}</div>
   )
 }
