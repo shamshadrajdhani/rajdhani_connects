@@ -1,5 +1,4 @@
 import { SettingsForm } from '@/components/admin/retail/settings-form'
-import { SectionCard } from '@/components/admin/retail/form-ui'
 import { VoiceSettings } from '@/components/admin/retail/voice-settings'
 import { listProducts } from '@/lib/server/retail-products'
 import { getRetailSettings } from '@/lib/server/retail-settings'
@@ -17,8 +16,8 @@ export default async function SettingsPage() {
         <h1 className="text-balance text-3xl font-extrabold tracking-tight text-lux-ink">दुकान की सेटिंग</h1>
         <p className="mt-1 text-[15px] text-lux-muted">बिल का नाम-पता, टैक्स और मकान के हिसाब के नियम।</p>
       </header>
-      <SectionCard id="voice" title="आवाज़ कौन समझे?"><VoiceSettings /></SectionCard>
       <SettingsForm
+        voiceSettings={<div id="voice"><VoiceSettings /></div>}
         values={{
           shopName: settings.shopName,
           shopAddress: settings.shopAddress,

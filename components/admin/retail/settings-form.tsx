@@ -1,8 +1,9 @@
 'use client'
 
 import { useRef, useState, useTransition, type ReactNode } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { ChevronDown, ImagePlus, Loader2, Save, Trash2 } from 'lucide-react'
+import { ChevronDown, ChevronRight, ImagePlus, Loader2, Save, Trash2 } from 'lucide-react'
 import { saveSettingsAction, uploadRetailImageAction } from '@/app/admin/(panel)/retail-actions'
 import { UNIT_LABELS, type PricingUnit } from '@/lib/retail/types'
 import { Field, SectionCard, goldBtn, inputCls, selectCls } from './form-ui'
@@ -41,10 +42,18 @@ export interface SettingsFormValues {
   groutProductId: number | null
 }
 
+const OTHER_SETTINGS = [
+  { href: '/admin/profile', label: 'मेरी प्रोफ़ाइल' },
+  { href: '/admin/admins', label: 'स्टाफ़ / एडमिन' },
+  { href: '/admin/rewards-engine', label: 'इनाम की सेटिंग' },
+]
+
 export function SettingsForm({
   values,
   products,
+  voiceSettings,
 }: {
+  voiceSettings?: ReactNode
   values: SettingsFormValues
   products: { id: number; name: string; hindiName: string | null; sellingPrice: number; pricingUnit: PricingUnit }[]
 }) {
@@ -119,25 +128,25 @@ export function SettingsForm({
 
   return (
     <div className="flex flex-col gap-5">
-      <SettingsGroup title="दुकान की जानकारी" subtitle="नाम, फोन, पता, लोगो और बिल का संदेश" defaultOpen>
+      <SettingsGroup title="दुकान की जानकारी" subtitle="नाम, फोन और पता" defaultOpen>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="दुकान का नाम">
             <input className={inputCls} value={String(state.shopName)} onChange={(e) => set('shopName', e.target.value)} />
           </Field>
           <Field label="फोन नंबर">
-            <input className={inputCls} value={String(state.shopPhone)} onChange={(e) => set('shopPhone', e.target.value)} />
+            <input className={inputCls} inputMode="tel" value={String(state.shopPhone)} onChange={(e) => set('shopPhone', e.target.value)} />
           </Field>
           <Field label="पता" className="sm:col-span-2">
             <input className={inputCls} value={String(state.shopAddress)} onChange={(e) => set('shopAddress', e.target.value)} />
           </Field>
-          <Field label="GSTIN (हो तो)">
-            <input className={inputCls} value={String(state.shopGstin)} onChange={(e) => set('shopGstin', e.target.value)} />
-          </Field>
-          <Field label="बिल के नीचे लिखा संदेश">
-            <input className={inputCls} value={String(state.invoiceFooter)} onChange={(e) => set('invoiceFooter', e.target.value)} />
-          </Field>
         </div>
-        <div className="mt-4 flex items-center gap-3">
+      </SettingsGroup>
+
+      <SettingsGroup title="बिल और प्रिंट" subtitle="बिल पर छपने वाला लोगो और नीचे का संदेश">
+        <Field label="बिल के नीचे लिखा संदेश">
+          <input className={inputCls} value={String(state.invoiceFooter)} onChange={(e) => set('invoiceFooter', e.target.value)} />
+        </Field>
+        <div className="mt-4 flex flex-wrap items-center gap-3">
           <span className="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-lux-line bg-lux-canvas">
             {logo ? <img src={logo} alt="दुकान का लोगो" className="size-full object-cover" /> : <ImagePlus className="size-6 text-lux-muted" aria-hidden="true" />}
           </span>
@@ -153,7 +162,12 @@ export function SettingsForm({
         </div>
       </SettingsGroup>
 
-      <SettingsGroup title="टैक्स (GST)" subtitle="सरकारी बिल चाहिए तो चालू करें">
+      <SettingsGroup title="टैक्स (GST)" subtitle="GSTIN और बिल में GST">
+        <div className="mb-3 max-w-sm">
+          <Field label="GSTIN (हो तो)">
+            <input className={inputCls} value={String(state.shopGstin)} onChange={(e) => set('shopGstin', e.target.value)} />
+          </Field>
+        </div>
         <label className="inline-flex min-h-12 cursor-pointer items-center gap-3 text-[16px] font-bold text-lux-ink">
           <input type="checkbox" className="size-6 accent-lux-ink" checked={Boolean(state.taxEnabled)} onChange={(e) => set('taxEnabled', e.target.checked)} />
           बिल में GST जोड़ें
@@ -164,6 +178,12 @@ export function SettingsForm({
           </Field>
         </div>
       </SettingsGroup>
+
+      {voiceSettings ? (
+        <SettingsGroup title="भाषा और आवाज" subtitle="बोलकर काम करने की भाषा और आवाज़">
+          {voiceSettings}
+        </SettingsGroup>
+      ) : null}
 
       <SettingsGroup title="मकान का हिसाब" subtitle="बर्बादी %, एडहेसिव और ग्राउट की गिनती">
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
@@ -204,6 +224,19 @@ export function SettingsForm({
             </select>
           </label>
         </div>
+      </SettingsGroup>
+
+      <SettingsGroup title="अन्य सेटिंग" subtitle="अपनी प्रोफ़ाइल, स्टाफ़ और इनाम के नियम">
+        <ul className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          {OTHER_SETTINGS.map((item) => (
+            <li key={item.href}>
+              <Link href={item.href} className="flex min-h-14 items-center justify-between gap-2 rounded-2xl border border-lux-line bg-lux-canvas px-4 text-[15px] font-bold text-lux-ink hover:bg-lux-gold-soft">
+                {item.label}
+                <ChevronRight className="size-4 shrink-0 text-lux-muted" aria-hidden="true" />
+              </Link>
+            </li>
+          ))}
+        </ul>
       </SettingsGroup>
 
       {error ? <p role="alert" className="rounded-2xl bg-lux-rose-soft px-4 py-3 text-[15px] font-bold text-lux-rose">{error}</p> : null}
