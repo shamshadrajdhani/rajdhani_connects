@@ -8,9 +8,6 @@ import { type CustomerRecord, type RetailProduct } from '@/lib/retail/types'
 import { HOME_FEATURES } from '@/lib/admin-features'
 import { FeatureCard } from './feature-card'
 import { HomeSearch } from './home-search'
-import { ShopVoice } from './shop-voice'
-
-const EXAMPLES = ['नया बिल बनाओ', 'आज की बिक्री दिखाओ', 'क्या खत्म हो गया?', 'मकान का हिसाब लगाओ', 'व्हाइट मार्बल का भाव बताओ']
 
 export function ShopHome({
   shopName,
@@ -132,8 +129,6 @@ export function ShopHome({
           <ArrowRight className="size-5" aria-hidden="true" />
         </Link>
       ) : null}
-
-      <ShopVoice products={products} customers={customers} examples={EXAMPLES} />
 
       <section aria-labelledby="recent-bills-heading" className="rounded-[28px] border border-lux-line bg-lux-card p-4 sm:p-5">
         <div className="mb-2 flex items-center justify-between gap-3">

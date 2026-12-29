@@ -33,6 +33,7 @@ function navGroups(rewardAlerts: number): { title: string; items: NavItem[] }[] 
       title: 'रोज़ का काम',
       items: [
         { href: '/admin/dashboard', icon: LayoutDashboard, label: 'होम', hint: 'Dashboard' },
+        { href: '/admin/voice', icon: Mic, label: 'बोलें', hint: 'Voice' },
         { href: '/admin/billing', icon: Calculator, label: 'नया बिल', hint: 'Billing' },
         { href: '/admin/bills', icon: ScrollText, label: 'पुराने बिल', hint: 'Bills' },
         { href: '/admin/estimator', icon: House, label: 'मकान का हिसाब', hint: 'Estimator' },
@@ -141,7 +142,7 @@ function Brand({ brand, logoUrl }: { brand: string; logoUrl?: string }) {
   )
 }
 
-/** Presses the page's main microphone, or opens the shop's voice helper on the dashboard. */
+/** Presses the page's own microphone (billing, estimator, voice screen), otherwise opens the shared voice screen. */
 export function useOpenVoice() {
   const router = useRouter()
   return () => {
@@ -150,7 +151,7 @@ export function useOpenVoice() {
       mic.scrollIntoView({ behavior: 'smooth', block: 'center' })
       mic.click()
     } else {
-      router.push('/admin/dashboard#voice')
+      router.push('/admin/voice')
     }
   }
 }
@@ -192,6 +193,7 @@ function BottomBar() {
             type="button"
             onClick={openVoice}
             aria-label="बोलें — आवाज़ से काम करें"
+            aria-current={isUnder(pathname, '/admin/voice') ? 'page' : undefined}
             className="-mt-8 flex size-[68px] items-center justify-center rounded-full bg-rc-primary text-rc-accent shadow-[0_12px_28px_-10px_rgba(28,32,84,0.7)] ring-[6px] ring-rc-bg transition-transform active:scale-95 focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-rc-secondary"
           >
             <Mic className="size-8" aria-hidden="true" />

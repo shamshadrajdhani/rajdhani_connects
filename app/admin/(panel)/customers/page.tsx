@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { Search, UserPlus, Users } from 'lucide-react'
+import { BookOpen, IndianRupee, ReceiptText, Search, UserPlus, Users } from 'lucide-react'
 import { CustomerForm } from '@/components/admin/retail/customer-form'
 import { formatINR } from '@/lib/retail/money'
 import { listCustomers } from '@/lib/server/customers'
@@ -45,27 +45,43 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
         </div>
       ) : (
         <section aria-label="ग्राहक" className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {customers.map((customer) => (
-            <Link key={customer.id} href={`/admin/customers/${customer.id}`} className="flex min-h-20 items-center gap-3 rounded-[24px] border border-lux-line bg-lux-card p-4 transition-colors hover:border-lux-gold/60">
-              <span className="flex size-12 shrink-0 items-center justify-center rounded-full bg-lux-gold-soft text-[17px] font-extrabold text-lux-gold" aria-hidden="true">
-                {customer.name.slice(0, 1)}
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-[17px] font-extrabold text-lux-ink">{customer.name}</span>
-                <span className="block text-[13px] text-lux-muted">{customer.mobile || 'मोबाइल नहीं'} · {customer.invoiceCount} बिल</span>
-              </span>
-              <span className="text-right">
-                {customer.outstandingPaise > 0 ? (
-                  <>
-                    <span className="block text-[11.5px] font-bold text-lux-muted">बाकी</span>
-                    <span className="block text-[16px] font-extrabold tabular-nums text-lux-rose">{formatINR(customer.outstandingPaise / 100)}</span>
-                  </>
-                ) : (
-                  <span className="rounded-full bg-lux-green-soft px-3 py-1 text-[12px] font-bold text-lux-green">हिसाब साफ</span>
-                )}
-              </span>
-            </Link>
-          ))}
+          {customers.map((customer) => {
+            const href = `/admin/customers/${customer.id}`
+            return (
+              <article key={customer.id} className="flex flex-col gap-3 rounded-[24px] border border-lux-line bg-lux-card p-4 transition-colors hover:border-lux-gold/60">
+                <div className="flex items-center gap-3">
+                  <span className="flex size-12 shrink-0 items-center justify-center rounded-full bg-lux-gold-soft text-[17px] font-extrabold text-lux-gold" aria-hidden="true">
+                    {customer.name.slice(0, 1)}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <h2 className="truncate text-[17px] font-extrabold text-lux-ink">{customer.name}</h2>
+                    <p className="text-[13px] text-lux-muted">{customer.mobile || 'मोबाइल नहीं'} · {customer.invoiceCount} बिल</p>
+                  </div>
+                  <div className="text-right">
+                    {customer.outstandingPaise > 0 ? (
+                      <>
+                        <span className="block text-[11.5px] font-bold text-lux-muted">बाकी</span>
+                        <span className="block text-[16px] font-extrabold tabular-nums text-lux-rose">{formatINR(customer.outstandingPaise / 100)}</span>
+                      </>
+                    ) : (
+                      <span className="rounded-full bg-lux-green-soft px-3 py-1 text-[12px] font-bold text-lux-green">हिसाब साफ</span>
+                    )}
+                  </div>
+                </div>
+                <nav aria-label={`${customer.name} के काम`} className="grid grid-cols-3 gap-2">
+                  <Link href={href} className="flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-2xl bg-lux-ink px-2 text-center text-[13px] font-bold text-lux-card">
+                    <BookOpen className="size-4" aria-hidden="true" /> ग्राहक का हिसाब
+                  </Link>
+                  <Link href={`${href}#payment`} className="flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-2xl bg-lux-green-soft px-2 text-center text-[13px] font-bold text-lux-green">
+                    <IndianRupee className="size-4" aria-hidden="true" /> पैसे मिले
+                  </Link>
+                  <Link href={`${href}#bills`} className="flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-2xl border border-lux-line px-2 text-center text-[13px] font-bold text-lux-ink hover:bg-lux-gold-soft">
+                    <ReceiptText className="size-4" aria-hidden="true" /> पुराने बिल
+                  </Link>
+                </nav>
+              </article>
+            )
+          })}
         </section>
       )}
     </div>
