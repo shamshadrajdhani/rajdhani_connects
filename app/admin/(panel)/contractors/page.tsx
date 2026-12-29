@@ -10,7 +10,7 @@ import { AddContractorForm } from '@/components/admin/contractors/add-contractor
 import { ContractorRowActions } from '@/components/admin/contractors/contractor-row-actions'
 import { StoriesStrip, type Story } from '@/components/admin/dashboard/stories'
 import { listProductOptions } from '@/lib/server/catalogue-admin'
-import { EmptyState, fmtNumber, InitialsAvatar, PageHeader } from '@/components/admin/ui'
+import { EmptyState, fmtNumber, InitialsAvatar } from '@/components/admin/ui'
 import { cn } from '@/lib/utils'
 import { requireAdmin } from '@/lib/server/auth'
 import { listAdminOptions } from '@/lib/server/admins'
@@ -62,11 +62,7 @@ export default async function ContractorsPage({ searchParams }: { searchParams: 
 
   return (
     <>
-      <PageHeader
-        eyebrow="Contractors"
-        title="Contractor Management"
-        description={`${fmtNumber(tabSummaries[0].total)} ${isSuper ? 'contractors' : 'contractors added by you'}, ranked by points earned to date.`}
-        actions={
+      <h1 className="sr-only">Contractor Management</h1>
           <div className="flex flex-wrap items-center gap-2">
           <Link
             href="/admin/rewards-engine/redemptions?status=new"
@@ -82,8 +78,6 @@ export default async function ContractorsPage({ searchParams }: { searchParams: 
             <AddContractorForm admins={adminOptions} defaultAddedBy={admin.adminId} />
           </FormDialog>
           </div>
-        }
-      />
 
       <StoriesStrip title="Tap a circle to filter" stories={stories} className="" />
 

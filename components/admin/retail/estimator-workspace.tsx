@@ -3,7 +3,8 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
-import { ChevronDown, Copy, FileText, House, Layers, Loader2, MessageCircleQuestion, Plus, Save, Trash2 } from 'lucide-react'
+import { ArrowLeft, ArrowRight, ChevronDown, Copy, FileText, House, Layers, Loader2, MessageCircleQuestion, Plus, Save, Trash2 } from 'lucide-react'
+import { cn } from '@/lib/utils'
 import { convertProjectAction, saveHouseProjectAction } from '@/app/admin/(panel)/retail-actions'
 import {
   buildBudgetOptions, computeEstimate, makeSpace, ROOM_PRESETS,
@@ -20,6 +21,31 @@ import { VoiceButton } from './voice-button'
 import { SectionCard, Field, goldBtn, inputCls, primaryBtn, selectCls, secondaryBtn, textareaCls } from './form-ui'
 
 interface CustomerLite { id: number; name: string; mobile: string | null }
+
+const ESTIMATOR_STEPS = ['मकान की जानकारी', 'कमरे और जगहें', 'नाप बताएं', 'टाइल या मार्बल', 'पूरा हिसाब', 'ग्राहक और कोटेशन']
+const ROOM_PHOTOS: Partial<Record<RoomType, string>> = {
+  bedroom: '/images/rooms/bedroom.png',
+  living: '/images/rooms/living.png',
+  kitchen: '/images/rooms/kitchen.png',
+  bathroom: '/images/rooms/bathroom.png',
+  balcony: '/images/rooms/balcony.png',
+  porch: '/images/rooms/porch.png',
+  parking: '/images/rooms/parking.png',
+  staircase: '/images/rooms/staircase.png',
+}
+const VISUAL_ROOM_LABELS: Partial<Record<RoomType, string>> = { living: 'ड्राइंग रूम' }
+
+function RoomThumb({ type, className }: { type: RoomType; className?: string }) {
+  const src = ROOM_PHOTOS[type]
+  if (!src) {
+    return (
+      <span className={cn('flex items-center justify-center bg-lux-violet-soft text-lux-violet', className)} aria-hidden="true">
+        <House className="size-1/2" />
+      </span>
+    )
+  }
+  return <img src={src} alt="" className={cn('object-cover', className)} />
+}
 
 export interface EstimatorInitial {
   id: number
@@ -122,6 +148,7 @@ export function EstimatorWorkspace({
   const [groutJointMm, setGroutJointMm] = useState(String(config.groutJointMm))
   const [guideOpen, setGuideOpen] = useState(false)
   const [activeFloor, setActiveFloor] = useState(0)
+  const [step, setStep] = useState(initial?.spaces?.length ? 4 : 0)
   const floorCount = Math.max(1, Math.round(numOr(floors, 1)), ...spaces.map((s) => s.floorNo + 1))
 
   const effectiveConfig: EstimateConfig = useMemo(
@@ -316,8 +343,36 @@ export function EstimatorWorkspace({
         ) : null}
       </header>
 
+      <nav aria-label="हिसाब के कदम" className="flex flex-col gap-3">
+        <ol className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
+          {ESTIMATOR_STEPS.map((label, i) => (
+            <li key={label}>
+              <button
+                type="button"
+                onClick={() => setStep(i)}
+                aria-current={step === i ? 'step' : undefined}
+                className={cn(
+                  'flex min-h-14 w-full flex-col items-center justify-center gap-0.5 rounded-2xl px-1 text-center text-[12.5px] font-bold leading-tight transition-colors focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-lux-violet',
+                  step === i ? 'bg-lux-violet-strong text-lux-card' : step > i ? 'bg-lux-violet-soft text-lux-ink' : 'border border-lux-line bg-lux-card text-lux-muted',
+                )}
+              >
+                <span className="text-[15px] font-extrabold tabular-nums">{i + 1}</span>
+                <span className="text-balance">{label}</span>
+              </button>
+            </li>
+          ))}
+        </ol>
+        <p className="flex items-center justify-between gap-3 rounded-2xl bg-lux-card px-4 py-2.5 text-[14px] font-semibold text-lux-muted">
+          <span>{spaces.length} जगह</span>
+          <span>
+            कुल अनुमान{' '}
+            <span className="text-[17px] font-extrabold tabular-nums text-lux-ink">{formatINR(result.totals.totalCostPaise / 100)}</span>
+          </span>
+        </p>
+      </nav>
+
       {/* Voice description */}
-      <SectionCard className="bg-lux-canvas">
+      <SectionCard className={cn('bg-lux-canvas', step !== 0 && 'hidden')}>
         <div className="flex flex-col gap-3">
           <VoiceButton
             primary
@@ -362,10 +417,33 @@ export function EstimatorWorkspace({
         </div>
       </SectionCard>
 
-      <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+      <SectionCard title="मकान की नाप" subtitle="बाहर से पूरा मकान कितना बड़ा है" className={cn(step !== 0 && 'hidden')}>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <SmallNumber label="मकान की लंबाई (फुट)" value={numOr(houseLengthFt, 0)} onChange={(v) => setHouseLengthFt(v ? String(v) : '')} />
+          <SmallNumber label="मकान की चौड़ाई (फुट)" value={numOr(houseWidthFt, 0)} onChange={(v) => setHouseWidthFt(v ? String(v) : '')} />
+          <SmallNumber label="मंज़िलें" value={numOr(floors, 1)} onChange={(v) => setFloors(String(v))} min={1} />
+          <label className="flex min-w-0 flex-col gap-1">
+            <span className="text-[12.5px] font-bold text-lux-ink">बर्बादी (wastage %)</span>
+            <div className="flex gap-1.5">
+              <input type="number" min={0} max={30} step={1} className="h-12 w-16 rounded-2xl border border-lux-line bg-lux-card px-3 text-[16px] font-bold tabular-nums text-lux-ink outline-none focus:border-lux-violet" value={wastagePct} onChange={(e) => setWastagePct(e.target.value)} aria-label="बर्बादी प्रतिशत" />
+              <select className={selectCls + ' h-12 flex-1 px-2 text-[12.5px]'} value="" onChange={(e) => e.target.value && setWastagePct(e.target.value)} aria-label="बर्बादी पहले से चुनें">
+                <option value="">चुनें</option>
+                {wastagePresets.map((p) => (
+                  <option key={p.value} value={p.value}>{p.label}</option>
+                ))}
+              </select>
+            </div>
+          </label>
+        </div>
+        {numOr(houseLengthFt, 0) > 0 && numOr(houseWidthFt, 0) > 0 ? (
+          <p className="mt-2 text-[12.5px] font-semibold text-lux-muted">मकान की बाहरी नाप: {houseLengthFt} × {houseWidthFt} फुट — यह सिर्फ़ जानकारी है, इसे फर्श में नहीं गिना जाता।</p>
+        ) : null}
+      </SectionCard>
+
+      <div className="flex flex-col gap-5">
         {/* Spaces */}
-        <div className="flex min-w-0 flex-col gap-5">
-          <SectionCard title="कमरे और जगहें">
+        <div className={cn('flex min-w-0 flex-col gap-5', step !== 1 && step !== 2 && 'hidden')}>
+          <SectionCard title={step === 1 ? 'कमरे और जगहें' : 'नाप बताएं'} subtitle={step === 1 ? 'फोटो पर दबाएं, वह जगह जुड़ जाएगी' : 'कमरे पर दबाकर लंबाई-चौड़ाई ठीक करें'}>
             <div className="no-scrollbar -mx-1 mb-3 flex gap-2 overflow-x-auto px-1" role="group" aria-label="मंज़िल">
               {Array.from({ length: floorCount }, (_, n) => (
                 <button key={n} type="button" aria-pressed={activeFloor === n} onClick={() => setActiveFloor(n)} className={activeFloor === n ? 'min-h-12 shrink-0 rounded-full bg-lux-ink px-5 text-[14.5px] font-bold text-white' : 'min-h-12 shrink-0 rounded-full border border-lux-line bg-lux-card px-5 text-[14.5px] font-bold text-lux-ink'}>
@@ -376,33 +454,34 @@ export function EstimatorWorkspace({
                 <Layers className="size-5" aria-hidden="true" /> ऊपर वैसी ही मंज़िल
               </button>
             </div>
-            <div className="flex flex-wrap gap-2">
-              {QUICK_ROOMS.map((type) => (
-                <button key={type} type="button" onClick={() => addRoom(type)} className="inline-flex min-h-12 items-center gap-1.5 rounded-2xl border border-lux-line bg-lux-card px-4 text-[14.5px] font-bold text-lux-ink hover:border-lux-gold hover:bg-lux-gold-soft">
-                  <Plus className="size-4 text-lux-gold" aria-hidden="true" /> {ROOM_PRESETS[type].hi}
-                </button>
-              ))}
-            </div>
-
-            <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <SmallNumber label="मकान की लंबाई (फुट)" value={numOr(houseLengthFt, 0)} onChange={(v) => setHouseLengthFt(v ? String(v) : '')} />
-              <SmallNumber label="मकान की चौड़ाई (फुट)" value={numOr(houseWidthFt, 0)} onChange={(v) => setHouseWidthFt(v ? String(v) : '')} />
-              <SmallNumber label="मंज़िलें" value={numOr(floors, 1)} onChange={(v) => setFloors(String(v))} min={1} />
-              <label className="flex min-w-0 flex-col gap-1">
-                <span className="text-[12.5px] font-bold text-lux-ink">बर्बादी (wastage %)</span>
-                <div className="flex gap-1.5">
-                  <input type="number" min={0} max={30} step={1} className="h-12 w-16 rounded-2xl border border-lux-line bg-lux-card px-3 text-[16px] font-bold tabular-nums text-lux-ink outline-none focus:border-lux-violet" value={wastagePct} onChange={(e) => setWastagePct(e.target.value)} aria-label="बर्बादी प्रतिशत" />
-                  <select className={selectCls + ' h-12 flex-1 px-2 text-[12.5px]'} value="" onChange={(e) => e.target.value && setWastagePct(e.target.value)} aria-label="बर्बादी पहले से चुनें">
-                    <option value="">चुनें</option>
-                    {wastagePresets.map((p) => (
-                      <option key={p.value} value={p.value}>{p.label}</option>
-                    ))}
-                  </select>
-                </div>
-              </label>
-            </div>
-            {numOr(houseLengthFt, 0) > 0 && numOr(houseWidthFt, 0) > 0 ? (
-              <p className="mt-2 text-[12.5px] font-semibold text-lux-muted">मकान की बाहरी नाप: {houseLengthFt} × {houseWidthFt} फुट — यह सिर्फ़ जानकारी है, इसे फर्श में नहीं गिना जाता।</p>
+            {step === 1 ? (
+              <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3" aria-label="जगह जोड़ें">
+                {QUICK_ROOMS.map((type) => {
+                  const count = spaces.filter((s) => s.floorNo === activeFloor && s.type === type).length
+                  return (
+                    <li key={type}>
+                      <button
+                        type="button"
+                        onClick={() => addRoom(type)}
+                        className="group flex w-full flex-col overflow-hidden rounded-3xl border border-lux-line bg-lux-card text-left transition-colors hover:border-lux-gold focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-lux-violet"
+                      >
+                        <span className="relative block aspect-[4/3] w-full overflow-hidden">
+                          <RoomThumb type={type} className="size-full" />
+                          {count > 0 ? (
+                            <span className="absolute right-2 top-2 rounded-full bg-lux-ink px-2.5 py-0.5 text-[12.5px] font-extrabold tabular-nums text-lux-card">{count}</span>
+                          ) : null}
+                        </span>
+                        <span className="flex min-h-12 items-center justify-between gap-2 px-3 py-2">
+                          <span className="text-[15px] font-extrabold text-lux-ink">{VISUAL_ROOM_LABELS[type] ?? ROOM_PRESETS[type].hi}</span>
+                          <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-lux-gold-soft text-lux-ink" aria-hidden="true">
+                            <Plus className="size-4" />
+                          </span>
+                        </span>
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
             ) : null}
 
             {spaces.length === 0 ? (
@@ -411,12 +490,25 @@ export function EstimatorWorkspace({
               <ul className="mt-4 flex flex-col gap-3">
                 {spaces.filter((s) => s.floorNo === activeFloor).map((space) => {
                   const comp = result.spaces.find((s) => s.id === space.id)
-                  const open = activeSpaceId === space.id
+                  const open = step === 2 && activeSpaceId === space.id
                   const preset = ROOM_PRESETS[space.type]
                   return (
                     <li key={space.id} className={open ? 'rounded-[24px] border-2 border-lux-gold bg-lux-gold-soft/30' : 'rounded-[24px] border border-lux-line bg-lux-card'}>
                       <div className="flex items-center gap-2 p-3">
-                        <button type="button" onClick={() => setActiveSpaceId(open ? null : space.id)} aria-expanded={open} className="flex min-h-14 min-w-0 flex-1 items-center gap-3 text-left">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (step === 1) {
+                              setActiveSpaceId(space.id)
+                              setStep(2)
+                              return
+                            }
+                            setActiveSpaceId(open ? null : space.id)
+                          }}
+                          aria-expanded={step === 2 ? open : undefined}
+                          className="flex min-h-14 min-w-0 flex-1 items-center gap-3 text-left"
+                        >
+                          <RoomThumb type={space.type} className="size-14 shrink-0 rounded-2xl" />
                           <span className="min-w-0 flex-1">
                             <span className="flex flex-wrap items-center gap-2">
                               <span className="truncate text-[16px] font-extrabold text-lux-ink">{space.name}</span>
@@ -467,11 +559,6 @@ export function EstimatorWorkspace({
                           {/* Floor */}
                           <div className="rounded-2xl bg-lux-card p-3">
                             <Toggle checked={space.floor} onChange={(v) => updateSpace(space.id, { floor: v })} label="फर्श पर टाइल / मार्बल" />
-                            {space.floor ? (
-                              <div className="mt-2">
-                                <ProductSelect products={catalog} label="फर्श का प्रोडक्ट" value={space.floorProductId} onChange={(v) => updateSpace(space.id, { floorProductId: v })} />
-                              </div>
-                            ) : null}
                             <details className="mt-2">
                               <summary className="min-h-11 cursor-pointer py-2.5 text-[14px] font-bold text-lux-violet">कमरा टेढ़ा या L आकार का है</summary>
                               <p className="text-[12.5px] text-lux-muted">L आकार: पूरी लंबाई-चौड़ाई भरें, फिर जो कोना नहीं है उसे “काटें”।</p>
@@ -519,7 +606,6 @@ export function EstimatorWorkspace({
                             {space.wallMode !== 'none' ? (
                               <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
                                 <SmallNumber label="टाइल कितनी ऊँचाई तक (फुट)" value={space.wallHeightFt} onChange={(v) => updateSpace(space.id, { wallHeightFt: v })} step={0.5} />
-                                <ProductSelect products={catalog} label="दीवार का प्रोडक्ट" value={space.wallProductId} onChange={(v) => updateSpace(space.id, { wallProductId: v })} />
                               </div>
                             ) : null}
                             {space.wallMode !== 'none' && space.type !== 'exterior' ? (
@@ -536,7 +622,6 @@ export function EstimatorWorkspace({
                                   <SmallNumber label="डिज़ाइन चौड़ाई" value={accent.widthFt} onChange={(v) => patch({ widthFt: v })} step={0.5} />
                                   <SmallNumber label="डिज़ाइन ऊँचाई" value={accent.heightFt} onChange={(v) => patch({ heightFt: v })} step={0.5} />
                                   <button type="button" aria-label="डिज़ाइन हटाएं" onClick={() => updateSpace(space.id, { accents: space.accents.filter((_, j) => j !== i) })} className="inline-flex size-12 items-center justify-center rounded-full text-lux-rose"><Trash2 className="size-5" aria-hidden="true" /></button>
-                                  <div className="col-span-3"><ProductSelect products={catalog} label="डिज़ाइन टाइल" value={accent.productId} onChange={(v) => patch({ productId: v })} /></div>
                                 </div>
                               )
                             })}
@@ -591,7 +676,6 @@ export function EstimatorWorkspace({
                             {space.skirting ? (
                               <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
                                 <SmallNumber label="स्कर्टिंग ऊँचाई (इंच)" value={space.skirtingHeightIn} onChange={(v) => updateSpace(space.id, { skirtingHeightIn: v })} />
-                                <ProductSelect products={catalog} label="स्कर्टिंग का प्रोडक्ट" value={space.skirtingProductId} onChange={(v) => updateSpace(space.id, { skirtingProductId: v })} />
                               </div>
                             ) : null}
                           </div>
@@ -606,9 +690,6 @@ export function EstimatorWorkspace({
                                     <SmallNumber label="प्लेटफॉर्म लंबाई (फुट)" value={space.counterLengthFt} onChange={(v) => updateSpace(space.id, { counterLengthFt: v })} step={0.5} />
                                     <SmallNumber label="प्लेटफॉर्म चौड़ाई (फुट)" value={space.counterWidthFt} onChange={(v) => updateSpace(space.id, { counterWidthFt: v })} step={0.5} />
                                     <SmallNumber label="सिंक कटाई (वर्ग फुट)" value={space.sinkSqft} onChange={(v) => updateSpace(space.id, { sinkSqft: v })} step={0.5} />
-                                    <div className="col-span-2 sm:col-span-1">
-                                      <ProductSelect products={catalog} label="प्लेटफॉर्म प्रोडक्ट" value={space.counterProductId} onChange={(v) => updateSpace(space.id, { counterProductId: v })} />
-                                    </div>
                                   </div>
                                 ) : null}
                               </div>
@@ -618,9 +699,6 @@ export function EstimatorWorkspace({
                                   <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-3">
                                     <SmallNumber label="लंबाई (फुट)" value={space.backsplashLengthFt} onChange={(v) => updateSpace(space.id, { backsplashLengthFt: v })} step={0.5} />
                                     <SmallNumber label="ऊँचाई (फुट)" value={space.backsplashHeightFt} onChange={(v) => updateSpace(space.id, { backsplashHeightFt: v })} step={0.5} />
-                                    <div className="col-span-2 sm:col-span-1">
-                                      <ProductSelect products={catalog} label="बैकस्प्लैश प्रोडक्ट" value={space.backsplashProductId} onChange={(v) => updateSpace(space.id, { backsplashProductId: v })} />
-                                    </div>
                                   </div>
                                 ) : null}
                               </div>
@@ -644,9 +722,6 @@ export function EstimatorWorkspace({
                                     <SmallNumber label="लैंडिंग चौड़ाई (फुट)" value={space.stairs.landingWidthFt} onChange={(v) => updateSpace(space.id, { stairs: { ...space.stairs!, landingWidthFt: v } })} />
                                   </>
                                 ) : null}
-                              </div>
-                              <div className="mt-2">
-                                <ProductSelect products={catalog} label="सीढ़ी का प्रोडक्ट (मार्बल / ग्रेनाइट)" value={space.stairs.productId} onChange={(v) => updateSpace(space.id, { stairs: { ...space.stairs!, productId: v } })} />
                               </div>
                               <div className="mt-2">
                                 <Toggle checked={space.stairs.cladding} onChange={(v) => updateSpace(space.id, { stairs: { ...space.stairs!, cladding: v } })} label="साइड क्लैडिंग भी चाहिए" />
@@ -677,9 +752,61 @@ export function EstimatorWorkspace({
           </SectionCard>
         </div>
 
+        {step === 3 ? (
+          <SectionCard title="टाइल या मार्बल चुनें" subtitle="हर जगह के लिए सामान चुनें — मात्रा और रुपये अपने आप बनेंगे">
+            {spaces.length === 0 ? (
+              <p className="rounded-2xl border border-dashed border-lux-line px-4 py-8 text-center text-[15px] text-lux-muted">पहले कमरे जोड़ें</p>
+            ) : (
+              <ul className="flex flex-col gap-4">
+                {spaces.map((space) => {
+                  const stairs = space.type === 'staircase' ? space.stairs : null
+                  return (
+                    <li key={space.id} className="flex flex-col gap-3 rounded-[24px] border border-lux-line bg-lux-card p-3">
+                      <div className="flex items-center gap-3">
+                        <RoomThumb type={space.type} className="size-14 shrink-0 rounded-2xl" />
+                        <div className="min-w-0">
+                          <p className="truncate text-[16px] font-extrabold text-lux-ink">{space.name}</p>
+                          <p className="text-[12.5px] font-semibold text-lux-muted">{floorName(space.floorNo)} · {space.lengthFt} × {space.widthFt} फुट</p>
+                        </div>
+                      </div>
+                      {stairs ? (
+                        <ProductSelect products={catalog} label="सीढ़ी का प्रोडक्ट (मार्बल / ग्रेनाइट)" value={stairs.productId} onChange={(v) => updateSpace(space.id, { stairs: { ...stairs, productId: v } })} />
+                      ) : null}
+                      {space.floor ? (
+                        <ProductSelect products={catalog} label="फर्श का प्रोडक्ट" value={space.floorProductId} onChange={(v) => updateSpace(space.id, { floorProductId: v })} />
+                      ) : null}
+                      {space.wallMode !== 'none' ? (
+                        <ProductSelect products={catalog} label="दीवार का प्रोडक्ट" value={space.wallProductId} onChange={(v) => updateSpace(space.id, { wallProductId: v })} />
+                      ) : null}
+                      {space.accents.map((accent, i) => (
+                        <ProductSelect
+                          key={i}
+                          products={catalog}
+                          label={`डिज़ाइन टाइल ${i + 1} (${accent.widthFt} × ${accent.heightFt} फुट)`}
+                          value={accent.productId}
+                          onChange={(v) => updateSpace(space.id, { accents: space.accents.map((x, j) => (j === i ? { ...x, productId: v } : x)) })}
+                        />
+                      ))}
+                      {space.skirting ? (
+                        <ProductSelect products={catalog} label="स्कर्टिंग का प्रोडक्ट" value={space.skirtingProductId} onChange={(v) => updateSpace(space.id, { skirtingProductId: v })} />
+                      ) : null}
+                      {space.type === 'kitchen' && space.counter ? (
+                        <ProductSelect products={catalog} label="प्लेटफॉर्म प्रोडक्ट" value={space.counterProductId} onChange={(v) => updateSpace(space.id, { counterProductId: v })} />
+                      ) : null}
+                      {space.type === 'kitchen' && space.backsplash ? (
+                        <ProductSelect products={catalog} label="बैकस्प्लैश प्रोडक्ट" value={space.backsplashProductId} onChange={(v) => updateSpace(space.id, { backsplashProductId: v })} />
+                      ) : null}
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </SectionCard>
+        ) : null}
+
         {/* Report + customer + save */}
-        <div className="flex min-w-0 flex-col gap-5">
-          <section id="estimate-report" className="flex scroll-mt-24 flex-col gap-4 rounded-[28px] bg-lux-ink p-5 text-white shadow-[0_22px_50px_-30px_rgba(24,24,27,0.9)]">
+        <div className={cn('flex min-w-0 flex-col gap-5', step < 4 && 'hidden')}>
+          <section id="estimate-report" className={cn('flex scroll-mt-24 flex-col gap-4 rounded-[28px] bg-lux-ink p-5 text-white shadow-[0_22px_50px_-30px_rgba(24,24,27,0.9)]', step !== 4 && 'hidden')}>
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="text-[12px] font-bold uppercase tracking-[0.14em] text-lux-gold-bright">अनुमानित हिसाब</p>
@@ -708,7 +835,7 @@ export function EstimatorWorkspace({
           </section>
 
           {options.length > 0 ? (
-            <SectionCard title="तीन दाम, आप चुनें">
+            <SectionCard title="तीन दाम, आप चुनें" className={cn(step !== 4 && 'hidden')}>
               <div className="grid grid-cols-3 gap-2">
                 {options.map((option) => {
                   const cover = catalog.find((p) => p.id === option.result.materials[0]?.productId && (p.variantId ?? null) === option.result.materials[0]?.variantId)
@@ -727,7 +854,7 @@ export function EstimatorWorkspace({
             </SectionCard>
           ) : null}
 
-          <SectionCard title="सामान की सूची" subtitle="प्रोडक्ट चुनने पर मात्रा, बॉक्स और रुपये अपने आप बनते हैं">
+          <SectionCard title="सामान की सूची" subtitle="प्रोडक्ट चुनने पर मात्रा, बॉक्स और रुपये अपने आप बनते हैं" className={cn(step !== 4 && 'hidden')}>
             {result.materials.length === 0 ? (
               <p className="rounded-2xl border border-dashed border-lux-line px-4 py-6 text-center text-[14px] text-lux-muted">अभी किसी जगह में प्रोडक्ट नहीं चुना गया।</p>
             ) : (
@@ -789,7 +916,7 @@ export function EstimatorWorkspace({
             ) : null}
           </SectionCard>
 
-          <SectionCard title="गणना की सेटिंग" action={<button type="button" onClick={() => setShowSettings((v) => !v)} className="min-h-10 rounded-full px-3 text-[13px] font-bold text-lux-violet hover:bg-lux-violet-soft">{showSettings ? 'छिपाएं' : 'दिखाएं'}</button>}>
+          <SectionCard title="गणना की सेटिंग" className={cn(step !== 4 && 'hidden')} action={<button type="button" onClick={() => setShowSettings((v) => !v)} className="min-h-10 rounded-full px-3 text-[13px] font-bold text-lux-violet hover:bg-lux-violet-soft">{showSettings ? 'छिपाएं' : 'दिखाएं'}</button>}>
             {showSettings ? (
               <div className="grid grid-cols-2 gap-3">
                 <Field label="एक बैग से वर्ग फुट" hint="20 किलो बैग, 3 मिमी बेड">
@@ -807,7 +934,7 @@ export function EstimatorWorkspace({
             )}
           </SectionCard>
 
-          <SectionCard title="ग्राहक और सेव">
+          <SectionCard title="ग्राहक और सेव" className={cn(step !== 5 && 'hidden')}>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Field label="प्रोजेक्ट का नाम" className="sm:col-span-2">
                 <input className={inputCls} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="जैसे: रमेश का नया मकान" />
@@ -877,6 +1004,18 @@ export function EstimatorWorkspace({
             </div>
           </SectionCard>
         </div>
+      </div>
+      <div className="flex gap-3">
+        {step > 0 ? (
+          <button type="button" onClick={() => { setStep(step - 1); window.scrollTo({ top: 0, behavior: 'smooth' }) }} className={secondaryBtn + ' min-h-14 flex-1'}>
+            <ArrowLeft className="size-5" aria-hidden="true" /> पीछे
+          </button>
+        ) : null}
+        {step < ESTIMATOR_STEPS.length - 1 ? (
+          <button type="button" onClick={() => { setStep(step + 1); window.scrollTo({ top: 0, behavior: 'smooth' }) }} className={primaryBtn + ' flex-[2]'}>
+            आगे: {ESTIMATOR_STEPS[step + 1]} <ArrowRight className="size-5" aria-hidden="true" />
+          </button>
+        ) : null}
       </div>
       <GuidedQuestions open={guideOpen} spaces={spaces} onApply={(id, change) => setSpaces((prev) => prev.map((s) => (s.id === id ? change(s) : s)))} onClose={() => setGuideOpen(false)} />
     </div>
