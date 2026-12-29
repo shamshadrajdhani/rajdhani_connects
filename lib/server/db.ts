@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { runCatalogueSeeds } from './catalogue-seed'
+import { runRetailMigrations } from './retail-schema'
 import mysql, { type Pool, type PoolConnection, type ResultSetHeader, type RowDataPacket } from 'mysql2/promise'
 
 export type Conn = Pool | PoolConnection
@@ -127,6 +128,7 @@ async function runMigrations() {
   await getPool().query(SALE_RETURNS_DDL)
   await getPool().query(CONTRACTOR_PHOTOS_DDL)
   await runAdminOwnershipMigrations()
+  await runRetailMigrations(getPool())
   await runCatalogueSeeds(getPool())
 }
 
@@ -267,7 +269,7 @@ export function ensureSchema() {
     } finally {
       await conn.end()
     }
-    await runCatalogueSeeds(getPool())
+    await runMigrations()
   })().catch((error) => {
     globalForSchema.rtsSchema = undefined
     throw error

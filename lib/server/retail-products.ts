@@ -1,0 +1,615 @@
+import { z } from 'zod'
+import { convertQuantity } from '@/lib/retail/units'
+import { isPricingUnit, PRICING_UNITS, type CategoryCard, type PricingUnit, type RetailProduct } from '@/lib/retail/types'
+import { writeAudit } from './audit'
+import { execute, query, queryOne, withTransaction, type Conn } from './db'
+
+type Admin = { adminId: number; role: string }
+
+type ProductRow = Record<string, unknown> & {
+  id: number
+  category_id: number
+  name: string
+  hindi_name: string | null
+  aliases: string | null
+  brand: string | null
+  unit: string | null
+  subcategory: string | null
+  material: string | null
+  colour: string | null
+  finish: string | null
+  thickness_mm: number | null
+  purchase_price: string | number
+  selling_price: string | number
+  pricing_unit: string
+  pieces_per_box: number | null
+  coverage_per_box: string | number | null
+  stock_qty: string | number
+  min_stock: string | number
+  tax_rate: string | number
+  image_url: string | null
+  texture_url: string | null
+  tile_width_mm: number | null
+  tile_height_mm: number | null
+  description: string | null
+  reward_points: number | null
+  status: 'active' | 'inactive'
+  category_name?: string | null
+  category_hindi_name?: string | null
+  category_slug?: string | null
+  category_image?: string | null
+  variant_count?: number
+}
+
+const PRODUCT_SELECT = `SELECT p.*, c.name AS category_name, c.hindi_name AS category_hindi_name, c.slug AS category_slug, c.image_url AS category_image,
+  (SELECT COUNT(*) FROM product_variants v WHERE v.product_id = p.id AND v.status = 'active') AS variant_count
+  FROM products p JOIN product_categories c ON c.id = p.category_id`
+
+const n = (value: unknown): number => (value == null ? 0 : Number(value) || 0)
+const pricingUnitOf = (value: unknown): PricingUnit => (isPricingUnit(value) ? value : 'piece')
+
+export function mapProductRow(row: ProductRow): RetailProduct {
+  return {
+    id: Number(row.id),
+    categoryId: Number(row.category_id),
+    variantId: null,
+    name: row.name,
+    hindiName: row.hindi_name,
+    aliases: row.aliases,
+    brand: row.brand,
+    unit: row.unit,
+    subcategory: row.subcategory,
+    material: row.material,
+    colour: row.colour,
+    finish: row.finish,
+    thicknessMm: row.thickness_mm,
+    purchasePrice: n(row.purchase_price),
+    sellingPrice: n(row.selling_price),
+    rate: n(row.selling_price),
+    pricingUnit: pricingUnitOf(row.pricing_unit),
+    piecesPerBox: row.pieces_per_box,
+    coveragePerBoxSqft: row.coverage_per_box == null ? null : n(row.coverage_per_box),
+    tileWidthMm: row.tile_width_mm,
+    tileHeightMm: row.tile_height_mm,
+    stockQty: n(row.stock_qty),
+    minStock: n(row.min_stock),
+    taxRatePct: n(row.tax_rate),
+    imageUrl: row.image_url,
+    textureUrl: row.texture_url,
+    description: row.description,
+    rewardPoints: row.reward_points,
+    status: row.status,
+    categoryName: row.category_name ?? null,
+    categoryHindiName: row.category_hindi_name ?? null,
+    categorySlug: row.category_slug ?? null,
+    categoryImage: row.category_image ?? null,
+    variantLabel: null,
+    variantCount: n(row.variant_count),
+  }
+}
+
+export async function listCategories(): Promise<CategoryCard[]> {
+  const rows = await query<(Record<string, unknown> & { product_count: number })>(
+    `SELECT c.id, c.slug, c.name, c.hindi_name, c.image_url, c.display_order, c.status,
+       (SELECT COUNT(*) FROM products p WHERE p.category_id = c.id AND p.status = 'active') AS product_count
+     FROM product_categories c ORDER BY c.display_order, c.name`,
+  )
+  return rows.map((r) => ({
+    id: Number(r.id),
+    slug: String(r.slug),
+    name: String(r.name),
+    hindiName: (r.hindi_name as string | null) ?? null,
+    imageUrl: (r.image_url as string | null) ?? null,
+    productCount: Number(r.product_count) || 0,
+    status: r.status === 'inactive' ? 'inactive' : 'active',
+    displayOrder: Number(r.display_order) || 0,
+  }))
+}
+
+export async function listProducts(options: { categoryId?: number; includeInactive?: boolean } = {}): Promise<RetailProduct[]> {
+  const where: string[] = []
+  const params: unknown[] = []
+  if (options.categoryId) {
+    where.push('p.category_id = ?')
+    params.push(options.categoryId)
+  }
+  if (!options.includeInactive) where.push("p.status = 'active'")
+  const rows = await query<ProductRow>(`${PRODUCT_SELECT} ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY c.display_order, p.display_order, p.name`, params)
+  return rows.map(mapProductRow)
+}
+
+type VariantRow = {
+  id: number
+  product_id: number
+  label: string
+  length_mm: number | null
+  width_mm: number | null
+  thickness_mm: number | null
+  finish: string | null
+  colour: string | null
+  image_url: string | null
+  texture_url: string | null
+  purchase_price: string | number
+  selling_price: string | number
+  pricing_unit: string
+  pieces_per_box: number | null
+  coverage_per_box: string | number | null
+  stock_qty: string | number
+  min_stock: string | number
+  status: 'active' | 'inactive'
+  display_order: number
+}
+
+export interface ProductVariant {
+  id: number
+  productId: number
+  label: string
+  lengthMm: number | null
+  widthMm: number | null
+  thicknessMm: number | null
+  finish: string | null
+  colour: string | null
+  imageUrl: string | null
+  purchasePrice: number
+  sellingPrice: number
+  pricingUnit: PricingUnit
+  piecesPerBox: number | null
+  coveragePerBoxSqft: number | null
+  stockQty: number
+  minStock: number
+  status: 'active' | 'inactive'
+}
+
+export async function listVariants(productId: number): Promise<ProductVariant[]> {
+  const rows = await query<VariantRow>('SELECT * FROM product_variants WHERE product_id = ? ORDER BY display_order, id', [productId])
+  return rows.map((v) => ({
+    id: Number(v.id),
+    productId: Number(v.product_id),
+    label: v.label,
+    lengthMm: v.length_mm,
+    widthMm: v.width_mm,
+    thicknessMm: v.thickness_mm,
+    finish: v.finish,
+    colour: v.colour,
+    imageUrl: v.image_url,
+    purchasePrice: n(v.purchase_price),
+    sellingPrice: n(v.selling_price),
+    pricingUnit: pricingUnitOf(v.pricing_unit),
+    piecesPerBox: v.pieces_per_box,
+    coveragePerBoxSqft: v.coverage_per_box == null ? null : n(v.coverage_per_box),
+    stockQty: n(v.stock_qty),
+    minStock: n(v.min_stock),
+    status: v.status,
+  }))
+}
+
+/**
+ * Every sellable item: parent products plus their active variants (each variant with its own
+ * dimensions, rate and stock). Used by billing, the house estimator and voice matching.
+ */
+export async function listSellableProducts(): Promise<RetailProduct[]> {
+  const products = await listProducts()
+  const variants = await query<VariantRow>(
+    "SELECT v.* FROM product_variants v JOIN products p ON p.id = v.product_id WHERE v.status = 'active' AND p.status = 'active' ORDER BY v.product_id, v.display_order, v.id",
+  )
+  const byProduct = new Map<number, VariantRow[]>()
+  for (const v of variants) {
+    const list = byProduct.get(Number(v.product_id)) ?? []
+    list.push(v)
+    byProduct.set(Number(v.product_id), list)
+  }
+  const out: RetailProduct[] = []
+  for (const product of products) {
+    out.push(product)
+    for (const v of byProduct.get(product.id) ?? []) {
+      const spec = {
+        pricingUnit: pricingUnitOf(v.pricing_unit),
+        piecesPerBox: v.pieces_per_box,
+        coveragePerBoxSqft: v.coverage_per_box == null ? null : n(v.coverage_per_box),
+        tileWidthMm: v.length_mm ?? product.tileWidthMm,
+        tileHeightMm: v.width_mm ?? product.tileHeightMm,
+      }
+      out.push({
+        ...product,
+        id: product.id,
+        variantId: Number(v.id),
+        variantLabel: v.label,
+        name: `${product.name} — ${v.label}`,
+        hindiName: product.hindiName ? `${product.hindiName} ${v.label}` : null,
+        aliases: [product.aliases, v.label].filter(Boolean).join(', '),
+        finish: v.finish ?? product.finish,
+        colour: v.colour ?? product.colour,
+        thicknessMm: v.thickness_mm ?? product.thicknessMm,
+        imageUrl: v.image_url ?? product.imageUrl,
+        purchasePrice: n(v.purchase_price),
+        sellingPrice: n(v.selling_price),
+        rate: n(v.selling_price),
+        ...spec,
+        stockQty: n(v.stock_qty),
+        minStock: n(v.min_stock),
+      })
+    }
+  }
+  return out
+}
+
+export async function getProduct(id: number): Promise<RetailProduct | null> {
+  const rows = await query<ProductRow>(`${PRODUCT_SELECT} WHERE p.id = ? LIMIT 1`, [id])
+  return rows[0] ? mapProductRow(rows[0]) : null
+}
+
+// ---------------------------------------------------------------------------
+// Validation
+// ---------------------------------------------------------------------------
+
+const optionalText = (max: number) =>
+  z.preprocess((v) => (v === '' || v == null ? null : v), z.string().trim().max(max).nullable())
+
+const optionalNumber = (opts: { min?: number; max?: number; int?: boolean } = {}) =>
+  z.preprocess((v) => {
+    if (v === '' || v === null || v === undefined) return null
+    const parsed = Number(v)
+    return Number.isFinite(parsed) ? parsed : v
+  }, (opts.int ? z.number().int() : z.number()).min(opts.min ?? 0).max(opts.max ?? 100_000_000).nullable())
+
+const pricingUnitSchema = z.preprocess((v) => (typeof v === 'string' && isPricingUnit(v) ? v : 'piece'), z.enum(PRICING_UNITS))
+
+export const productInputSchema = z.object({
+  categoryId: z.coerce.number().int().positive('श्रेणी चुनें'),
+  name: z.string().trim().min(2, 'प्रोडक्ट का नाम लिखें').max(150),
+  hindiName: optionalText(150),
+  aliases: optionalText(500),
+  brand: optionalText(80),
+  unit: optionalText(60),
+  subcategory: optionalText(80),
+  material: optionalText(60),
+  colour: optionalText(60),
+  finish: optionalText(60),
+  thicknessMm: optionalNumber({ max: 5000, int: true }),
+  purchasePrice: z.coerce.number().min(0, 'खरीद भाव 0 या ज़्यादा हो').max(100_000_000),
+  sellingPrice: z.coerce.number().min(0, 'बिक्री भाव 0 या ज़्यादा हो').max(100_000_000),
+  pricingUnit: pricingUnitSchema,
+  piecesPerBox: optionalNumber({ min: 1, max: 100_000, int: true }),
+  coveragePerBoxSqft: optionalNumber({ min: 0, max: 1_000_000 }),
+  tileWidthMm: optionalNumber({ min: 0, max: 50_000, int: true }),
+  tileHeightMm: optionalNumber({ min: 0, max: 50_000, int: true }),
+  minStock: optionalNumber({ min: 0, max: 1_000_000_000 }),
+  taxRatePct: z.coerce.number().min(0).max(100),
+  stockQty: optionalNumber({ min: 0, max: 1_000_000_000 }),
+  imageUrl: optionalText(500),
+  textureUrl: optionalText(500),
+  description: optionalText(2000),
+  rewardPoints: optionalNumber({ max: 10_000_000, int: true }),
+  status: z.enum(['active', 'inactive']).default('active'),
+})
+export type ProductInput = z.infer<typeof productInputSchema>
+
+export async function saveProduct(admin: Admin, id: number | null, input: ProductInput): Promise<{ ok: true; id: number } | { ok: false; error: string }> {
+  const category = await queryOne<{ id: number }>('SELECT id FROM product_categories WHERE id = ?', [input.categoryId])
+  if (!category) return { ok: false, error: 'श्रेणी नहीं मिली' }
+
+  const fields = {
+    category_id: input.categoryId,
+    name: input.name,
+    hindi_name: input.hindiName,
+    aliases: input.aliases,
+    brand: input.brand,
+    unit: input.unit,
+    subcategory: input.subcategory,
+    material: input.material,
+    colour: input.colour,
+    finish: input.finish,
+    thickness_mm: input.thicknessMm,
+    purchase_price: input.purchasePrice,
+    selling_price: input.sellingPrice,
+    pricing_unit: input.pricingUnit,
+    pieces_per_box: input.piecesPerBox,
+    coverage_per_box: input.coveragePerBoxSqft,
+    tile_width_mm: input.tileWidthMm,
+    tile_height_mm: input.tileHeightMm,
+    min_stock: input.minStock ?? 0,
+    tax_rate: input.taxRatePct,
+    image_url: input.imageUrl,
+    texture_url: input.textureUrl,
+    description: input.description,
+    reward_points: input.rewardPoints,
+    status: input.status,
+  }
+
+  if (id) {
+    const existing = await queryOne<{ id: number }>('SELECT id FROM products WHERE id = ?', [id])
+    if (!existing) return { ok: false, error: 'प्रोडक्ट नहीं मिला' }
+    // Stock is deliberately not written here; it changes only through stock movements.
+    const keys = Object.keys(fields)
+    await execute(`UPDATE products SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, [...Object.values(fields), id])
+    await writeAudit({ actorType: 'admin', actorId: admin.adminId, action: 'product.update', entityType: 'product', entityId: id, summary: `Product updated: ${input.name}` })
+    return { ok: true, id }
+  }
+
+  const openingStock = input.stockQty ?? 0
+  const newId = await withTransaction(async (conn) => {
+    const result = await execute(
+      `INSERT INTO products (category_id, name, hindi_name, aliases, brand, unit, subcategory, material, colour, finish, thickness_mm, purchase_price, selling_price, pricing_unit, pieces_per_box, coverage_per_box, tile_width_mm, tile_height_mm, stock_qty, min_stock, tax_rate, image_url, texture_url, description, reward_points, status, display_order)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(p.display_order), 0) + 1 FROM products p))`,
+      [fields.category_id, fields.name, fields.hindi_name, fields.aliases, fields.brand, fields.unit, fields.subcategory, fields.material, fields.colour, fields.finish, fields.thickness_mm, fields.purchase_price, fields.selling_price, fields.pricing_unit, fields.pieces_per_box, fields.coverage_per_box, fields.tile_width_mm, fields.tile_height_mm, openingStock, fields.min_stock, fields.tax_rate, fields.image_url, fields.texture_url, fields.description, fields.reward_points, fields.status],
+      conn,
+    )
+    const productId = Number(result.insertId)
+    if (openingStock > 0) {
+      await execute(
+        "INSERT INTO inventory_movements (product_id, movement_type, quantity, unit, reference_type, note, created_by_admin_id) VALUES (?, 'adjustment_in', ?, ?, 'opening', ?, ?)",
+        [productId, openingStock, input.pricingUnit, 'ओपनिंग स्टॉक', admin.adminId],
+        conn,
+      )
+    }
+    await writeAudit({ actorType: 'admin', actorId: admin.adminId, action: 'product.create', entityType: 'product', entityId: productId, summary: `Product created: ${input.name}` }, conn)
+    return productId
+  })
+  return { ok: true, id: newId }
+}
+
+export const variantInputSchema = z.object({
+  label: z.string().trim().min(1, 'वेरिएंट का नाम लिखें').max(120),
+  lengthMm: optionalNumber({ max: 50_000, int: true }),
+  widthMm: optionalNumber({ max: 50_000, int: true }),
+  thicknessMm: optionalNumber({ max: 5000, int: true }),
+  finish: optionalText(60),
+  colour: optionalText(60),
+  imageUrl: optionalText(500),
+  purchasePrice: z.coerce.number().min(0).max(100_000_000),
+  sellingPrice: z.coerce.number().min(0).max(100_000_000),
+  pricingUnit: pricingUnitSchema,
+  piecesPerBox: optionalNumber({ min: 1, max: 100_000, int: true }),
+  coveragePerBoxSqft: optionalNumber({ min: 0, max: 1_000_000 }),
+  minStock: optionalNumber({ min: 0, max: 1_000_000_000 }),
+  stockQty: optionalNumber({ min: 0, max: 1_000_000_000 }),
+  status: z.enum(['active', 'inactive']).default('active'),
+})
+export type VariantInput = z.infer<typeof variantInputSchema>
+
+export async function saveVariant(admin: Admin, productId: number, variantId: number | null, input: VariantInput): Promise<{ ok: true; id: number } | { ok: false; error: string }> {
+  const vendor = await queryOne<{ id: number }>('SELECT id FROM products WHERE id = ?', [productId])
+  if (!vendor) return { ok: false, error: 'प्रोडक्ट नहीं मिला' }
+  const values = [input.label, input.lengthMm, input.widthMm, input.thicknessMm, input.finish, input.colour, input.imageUrl, input.purchasePrice, input.sellingPrice, input.pricingUnit, input.piecesPerBox, input.coveragePerBoxSqft, input.minStock ?? 0, input.status]
+  if (variantId) {
+    const res = await execute(
+      `UPDATE product_variants SET label = ?, length_mm = ?, width_mm = ?, thickness_mm = ?, finish = ?, colour = ?, image_url = ?, purchase_price = ?, selling_price = ?, pricing_unit = ?, pieces_per_box = ?, coverage_per_box = ?, min_stock = ?, status = ? WHERE id = ? AND product_id = ?`,
+      [...values, variantId, productId],
+    )
+    if (res.affectedRows === 0) return { ok: false, error: 'वेरिएंट नहीं मिला' }
+    await writeAudit({ actorType: 'admin', actorId: admin.adminId, action: 'variant.update', entityType: 'product_variant', entityId: variantId, summary: `Variant updated: ${input.label}` })
+    return { ok: true, id: variantId }
+  }
+  const opening = input.stockQty ?? 0
+  const newId = await withTransaction(async (conn) => {
+    const result = await execute(
+      `INSERT INTO product_variants (product_id, label, length_mm, width_mm, thickness_mm, finish, colour, image_url, purchase_price, selling_price, pricing_unit, pieces_per_box, coverage_per_box, stock_qty, min_stock, status, display_order)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(v.display_order), 0) + 1 FROM product_variants v WHERE v.product_id = ?))`,
+      [productId, values[0], values[1], values[2], values[3], values[4], values[5], values[6], values[7], values[8], values[9], values[10], values[11], opening, values[12], values[13], productId],
+      conn,
+    )
+    const id = Number(result.insertId)
+    if (opening > 0) {
+      await execute(
+        "INSERT INTO inventory_movements (product_id, variant_id, movement_type, quantity, unit, reference_type, note, created_by_admin_id) VALUES (?, ?, 'adjustment_in', ?, ?, 'opening', ?, ?)",
+        [productId, id, opening, input.pricingUnit, 'वेरिएंट ओपनिंग स्टॉक', admin.adminId],
+        conn,
+      )
+    }
+    await writeAudit({ actorType: 'admin', actorId: admin.adminId, action: 'variant.create', entityType: 'product_variant', entityId: id, summary: `Variant created: ${input.label}` }, conn)
+    return id
+  })
+  return { ok: true, id: newId }
+}
+
+export const categoryInputSchema = z.object({
+  name: z.string().trim().min(2, 'श्रेणी का नाम लिखें').max(80),
+  hindiName: optionalText(80),
+  imageUrl: optionalText(500),
+  displayOrder: z.coerce.number().int().min(0).max(100_000).default(0),
+  status: z.enum(['active', 'inactive']).default('active'),
+})
+
+function slugifyCategory(name: string) {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '').slice(0, 36) || 'category'
+}
+
+export async function saveCategory(admin: Admin, id: number | null, input: z.infer<typeof categoryInputSchema>): Promise<{ ok: true; id: number } | { ok: false; error: string }> {
+  if (id) {
+    const res = await execute('UPDATE product_categories SET name = ?, hindi_name = ?, image_url = ?, display_order = ?, status = ? WHERE id = ?', [input.name, input.hindiName, input.imageUrl, input.displayOrder, input.status, id])
+    if (res.affectedRows === 0) return { ok: false, error: 'श्रेणी नहीं मिली' }
+    await writeAudit({ actorType: 'admin', actorId: admin.adminId, action: 'category.update', entityType: 'product_category', entityId: id, summary: `Category updated: ${input.name}` })
+    return { ok: true, id }
+  }
+  let slug = slugifyCategory(input.name)
+  for (let i = 2; i < 100; i++) {
+    const exists = await queryOne<{ id: number }>('SELECT id FROM product_categories WHERE slug = ?', [slug])
+    if (!exists) break
+    slug = `${slugifyCategory(input.name).slice(0, 30)}-${i}`
+  }
+  const res = await execute("INSERT INTO product_categories (slug, name, hindi_name, image_url, display_order, status) VALUES (?, ?, ?, ?, ?, ?)", [slug, input.name, input.hindiName, input.imageUrl, input.displayOrder, input.status])
+  await writeAudit({ actorType: 'admin', actorId: admin.adminId, action: 'category.create', entityType: 'product_category', entityId: Number(res.insertId), summary: `Category created: ${input.name}` })
+  return { ok: true, id: Number(res.insertId) }
+}
+
+// ---------------------------------------------------------------------------
+// Stock
+// ---------------------------------------------------------------------------
+
+export const stockInputSchema = z.object({
+  productId: z.coerce.number().int().positive(),
+  variantId: z.preprocess((v) => (v === '' || v == null || v === '0' ? null : Number(v)), z.number().int().positive().nullable()),
+  quantity: z.coerce.number().positive('मात्रा 0 से ज़्यादा हो').max(10_000_000),
+  unit: z.string().refine(isPricingUnit, 'यूनिट ठीक नहीं').optional(),
+  mode: z.enum(['add', 'set', 'remove']).default('add'),
+  note: optionalText(255),
+})
+
+async function loadStockTarget(conn: Conn, productId: number, variantId: number | null, lock = false) {
+  if (variantId) {
+    const rows = await query<Record<string, unknown>>(
+      `SELECT v.id, v.label, v.stock_qty, v.pricing_unit, v.pieces_per_box, v.coverage_per_box, COALESCE(v.length_mm, p.tile_width_mm) AS tile_width_mm, COALESCE(v.width_mm, p.tile_height_mm) AS tile_height_mm, p.name
+       FROM product_variants v JOIN products p ON p.id = v.product_id WHERE v.id = ? AND v.product_id = ? LIMIT 1 ${lock ? 'FOR UPDATE' : ''}`,
+      [variantId, productId],
+      conn,
+    )
+    return rows[0] ?? null
+  }
+  const rows = await query<Record<string, unknown>>(
+    `SELECT p.id, NULL AS label, p.stock_qty, p.pricing_unit, p.pieces_per_box, p.coverage_per_box, p.tile_width_mm, p.tile_height_mm, p.name FROM products p WHERE p.id = ? LIMIT 1 ${lock ? 'FOR UPDATE' : ''}`,
+    [productId],
+    conn,
+  )
+  return rows[0] ?? null
+}
+
+export async function adjustStock(
+  admin: Admin,
+  input: z.infer<typeof stockInputSchema>,
+): Promise<{ ok: true; newStock: number; movementId: number } | { ok: false; error: string }> {
+  return withTransaction(async (conn) => {
+    const target = await loadStockTarget(conn, input.productId, input.variantId, true)
+    if (!target) return { ok: false as const, error: 'प्रोडक्ट नहीं मिला' }
+    const pricingUnit = pricingUnitOf(target.pricing_unit)
+    let quantity = input.quantity
+    if (input.unit && input.unit !== pricingUnit) {
+      const converted = convertQuantity(quantity, input.unit, pricingUnit, {
+        pricingUnit,
+        piecesPerBox: target.pieces_per_box as number | null,
+        coveragePerBoxSqft: target.coverage_per_box == null ? null : Number(target.coverage_per_box),
+        tileWidthMm: target.tile_width_mm as number | null,
+        tileHeightMm: target.tile_height_mm as number | null,
+      })
+      if (!converted.ok) return { ok: false as const, error: `${converted.reason} — स्टॉक ${pricingUnit} में जोड़ें` }
+      quantity = converted.qty
+    }
+    const current = Number(target.stock_qty) || 0
+    const next = input.mode === 'set' ? quantity : input.mode === 'add' ? current + quantity : current - quantity
+    if (!Number.isFinite(next) || next < 0) return { ok: false as const, error: `स्टॉक में ${current.toFixed(2)} ${pricingUnit} है — इतना कम नहीं कर सकते` }
+    const delta = input.mode === 'set' ? next - current : input.mode === 'remove' ? -quantity : quantity
+    if (Math.abs(delta) < 1e-9) return { ok: false as const, error: 'स्टॉक में कोई बदलाव नहीं' }
+    if (input.variantId) await execute('UPDATE product_variants SET stock_qty = ? WHERE id = ?', [next, input.variantId], conn)
+    else await execute('UPDATE products SET stock_qty = ? WHERE id = ?', [next, input.productId], conn)
+
+    const type = delta > 0 ? (input.mode === 'set' ? 'adjustment_in' : 'purchase_in') : input.mode === 'set' ? 'adjustment_out' : 'adjustment_out'
+    const movement = await execute(
+      `INSERT INTO inventory_movements (product_id, variant_id, movement_type, quantity, unit, reference_type, note, created_by_admin_id) VALUES (?, ?, ?, ?, ?, 'manual', ?, ?)`,
+      [input.productId, input.variantId, type, Math.abs(delta), pricingUnit, input.note ?? (input.mode === 'set' ? 'स्टॉक ठीक किया' : input.mode === 'add' ? 'नया स्टॉक आया' : 'स्टॉक घटाया'), admin.adminId],
+      conn,
+    )
+    await writeAudit({ actorType: 'admin', actorId: admin.adminId, action: 'stock.adjust', entityType: 'product', entityId: input.productId, summary: `Stock ${current} → ${next} ${pricingUnit}`, metadata: { variantId: input.variantId, mode: input.mode } }, conn)
+    return { ok: true as const, newStock: next, movementId: Number(movement.insertId) }
+  })
+}
+
+export interface InventoryRow {
+  productId: number
+  variantId: number | null
+  name: string
+  variantLabel: string | null
+  categoryName: string | null
+  pricingUnit: PricingUnit
+  stockQty: number
+  minStock: number
+  imageUrl: string | null
+  status: 'out' | 'low' | 'ok'
+}
+
+export function stockStatus(stockQty: number, minStock: number): InventoryRow['status'] {
+  if (stockQty <= 0) return 'out'
+  if (minStock > 0 && stockQty <= minStock) return 'low'
+  return 'ok'
+}
+
+export async function listInventory(): Promise<InventoryRow[]> {
+  const rows = await query<Record<string, unknown>>(
+    `SELECT p.id, p.name, p.stock_qty, p.min_stock, p.pricing_unit, p.image_url, c.name AS category_name,
+       (SELECT COUNT(*) FROM product_variants v WHERE v.product_id = p.id AND v.status = 'active') AS variant_count
+     FROM products p LEFT JOIN product_categories c ON c.id = p.category_id WHERE p.status = 'active' ORDER BY c.display_order, p.name`,
+  )
+  const out: InventoryRow[] = []
+  for (const r of rows) {
+    const variantCount = Number(r.variant_count) || 0
+    if (variantCount > 0) {
+      const variants = await listVariants(Number(r.id))
+      for (const v of variants.filter((x) => x.status === 'active')) {
+        out.push({
+          productId: Number(r.id),
+          variantId: v.id,
+          name: String(r.name),
+          variantLabel: v.label,
+          categoryName: (r.category_name as string | null) ?? null,
+          pricingUnit: v.pricingUnit,
+          stockQty: v.stockQty,
+          minStock: v.minStock,
+          imageUrl: v.imageUrl ?? (r.image_url as string | null),
+          status: stockStatus(v.stockQty, v.minStock),
+        })
+      }
+    } else {
+      const stock = Number(r.stock_qty) || 0
+      const min = Number(r.min_stock) || 0
+      out.push({
+        productId: Number(r.id),
+        variantId: null,
+        name: String(r.name),
+        variantLabel: null,
+        categoryName: (r.category_name as string | null) ?? null,
+        pricingUnit: pricingUnitOf(r.pricing_unit),
+        stockQty: stock,
+        minStock: min,
+        imageUrl: (r.image_url as string | null) ?? null,
+        status: stockStatus(stock, min),
+      })
+    }
+  }
+  return out
+}
+
+export interface StockMovement {
+  id: number
+  productId: number
+  variantId: number | null
+  productName: string
+  movementType: string
+  quantity: number
+  unit: string
+  referenceType: string | null
+  referenceId: number | null
+  note: string | null
+  adminName: string | null
+  createdAt: string
+}
+
+const MOVEMENT_LABELS: Record<string, string> = {
+  purchase_in: 'स्टॉक आया',
+  sale_out: 'बिक गया',
+  sale_return: 'वापसी',
+  adjustment_in: 'स्टॉक बढ़ा',
+  adjustment_out: 'स्टॉक घटा',
+  cancellation_return: 'बिल रद्द — स्टॉक वापस',
+}
+export const movementLabel = (type: string) => MOVEMENT_LABELS[type] ?? type
+
+export async function listStockMovements(productId?: number, limit = 60): Promise<StockMovement[]> {
+  const rows = await query<Record<string, unknown>>(
+    `SELECT m.id, m.product_id, m.variant_id, m.movement_type, m.quantity, m.unit, m.reference_type, m.reference_id, m.note, m.created_at, p.name AS product_name, v.label AS variant_label, a.name AS admin_name
+     FROM inventory_movements m JOIN products p ON p.id = m.product_id LEFT JOIN product_variants v ON v.id = m.variant_id LEFT JOIN admins a ON a.id = m.created_by_admin_id
+     ${productId ? 'WHERE m.product_id = ?' : ''} ORDER BY m.id DESC LIMIT ?`,
+    productId ? [productId, limit] : [limit],
+  )
+  return rows.map((r) => ({
+    id: Number(r.id),
+    productId: Number(r.product_id),
+    variantId: r.variant_id == null ? null : Number(r.variant_id),
+    productName: `${String(r.product_name)}${r.variant_label ? ` — ${String(r.variant_label)}` : ''}`,
+    movementType: String(r.movement_type),
+    quantity: Number(r.quantity) || 0,
+    unit: String(r.unit),
+    referenceType: (r.reference_type as string | null) ?? null,
+    referenceId: r.reference_id == null ? null : Number(r.reference_id),
+    note: (r.note as string | null) ?? null,
+    adminName: (r.admin_name as string | null) ?? null,
+    createdAt: String(r.created_at),
+  }))
+}
