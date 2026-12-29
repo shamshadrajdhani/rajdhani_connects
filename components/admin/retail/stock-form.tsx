@@ -37,7 +37,7 @@ export function StockForm({
   function submit() {
     setError(null)
     setMessage(null)
-    if (!quantity || Number(quantity) <= 0) {
+    if (!quantity.trim() || !Number.isFinite(Number(quantity)) || Number(quantity) < 0 || (mode !== 'set' && Number(quantity) === 0)) {
       setError('पहले मात्रा लिखें')
       return
     }
@@ -49,7 +49,7 @@ export function StockForm({
         return
       }
       key.current = ''
-      setMessage(`स्टॉक अपडेट हो गया — अब ${result.newStock} ${UNIT_LABELS[unit].hi}`)
+      setMessage(`स्टॉक अपडेट हो गया — अब ${result.newStock} ${UNIT_LABELS[activeUnit].hi}`)
       setQuantity('')
       setNote('')
       router.refresh()

@@ -7,7 +7,7 @@ import { ArrowRight, Check, Loader2, X } from 'lucide-react'
 import { adjustStockAction, askShopAction, recordPaymentAction } from '@/app/admin/(panel)/retail-actions'
 import { sellableKey } from '@/lib/retail/estimate'
 import { formatINR } from '@/lib/retail/money'
-import { UNIT_LABELS, type CustomerRecord, type RetailProduct } from '@/lib/retail/types'
+import { PAYMENT_METHOD_LABELS, UNIT_LABELS, type CustomerRecord, type RetailProduct } from '@/lib/retail/types'
 import { parseShopCommand, type ShopCommand } from '@/lib/voice/commands'
 import { speakHindi } from '@/lib/voice/use-speech'
 import { ProductPhoto } from './product-photo-picker'
@@ -84,7 +84,7 @@ export function ShopVoice({ products, customers, examples, hero = false }: { pro
     setBusy(true)
     const done = change.type === 'stock_change'
       ? adjustStockAction({ productId: change.productId, variantId: change.variantId, quantity: change.quantity, unit: change.unit, mode: change.mode, note: 'आवाज़ से', idempotencyKey: key.current })
-      : recordPaymentAction({ customerId: change.customerId, invoiceId: null, amount: change.amount, method: 'cash', note: 'आवाज़ से', idempotencyKey: key.current })
+      : recordPaymentAction({ customerId: change.customerId, invoiceId: null, amount: change.amount, method: change.method, note: 'आवाज़ से', idempotencyKey: key.current })
     void done
       .then((r) => {
         if (!r.ok) return say(r.error)
@@ -128,7 +128,7 @@ export function ShopVoice({ products, customers, examples, hero = false }: { pro
           <span className="min-w-0 flex-1">
             <span className="block text-[15px] font-bold text-lux-ink">{change.type === 'stock_change' ? changeProduct?.hindiName || changeProduct?.name : customers.find((c) => c.id === change.customerId)?.name}</span>
             <span className={`block text-[24px] font-extrabold tabular-nums ${change.type === 'stock_change' && change.mode === 'remove' ? 'text-lux-rose' : 'text-lux-green'}`}>
-              {change.type === 'stock_change' ? `${change.mode === 'remove' ? '−' : '+'}${change.quantity} ${UNIT_LABELS[change.unit].hi}` : `${formatINR(change.amount)} नकद`}
+              {change.type === 'stock_change' ? `${change.mode === 'remove' ? '−' : '+'}${change.quantity} ${UNIT_LABELS[change.unit].hi}` : `${formatINR(change.amount)} ${PAYMENT_METHOD_LABELS[change.method]}`}
             </span>
           </span>
           <button type="button" onClick={() => setChange(null)} disabled={busy} aria-label="नहीं" className="inline-flex size-14 shrink-0 items-center justify-center rounded-full bg-lux-rose-soft text-lux-rose"><X className="size-7" aria-hidden="true" /></button>

@@ -55,6 +55,7 @@ export interface SavedDraft {
   discount: { type: 'amount' | 'percent'; value: number } | null
   received: number
   paymentMethod: string
+  payments?: { method: PaymentMethod; amount: number }[]
   notes: string | null
 }
 
@@ -144,6 +145,8 @@ export function BillingWorkspace({
   const [discount, setDiscount] = useState<{ type: 'amount' | 'percent'; value: string }>(draft?.discount ? { type: draft.discount.type, value: String(draft.discount.value) } : { type: 'amount', value: '' })
   const [received, setReceived] = useState(draft?.received ? String(draft.received) : '')
   const [method, setMethod] = useState<PaymentMethod>(isPaymentMethod(draft?.paymentMethod) ? draft.paymentMethod : 'cash')
+  const [split, setSplit] = useState(Boolean(draft?.payments?.length))
+  const [parts, setParts] = useState<Partial<Record<PaymentMethod, string>>>(() => Object.fromEntries((draft?.payments ?? []).map((p) => [p.method, String(p.amount)])))
   const [notes, setNotes] = useState(draft?.notes ?? '')
   const [padOpen, setPadOpen] = useState(false)
   const missingFromDraft = (draft?.items.length ?? 0) - (draft?.items.filter((i) => products.some((p) => p.id === i.productId && (p.variantId ?? null) === i.variantId)).length ?? 0)
@@ -240,7 +243,8 @@ export function BillingWorkspace({
 
   const linesPaise = lines.map((l) => ({ amountPaise: l.amountPaise, taxRatePct: l.taxRatePct }))
   const discountNumber = Number(discount.value) || 0
-  const receivedNumber = Number(received) || 0
+  const splitPayments = (Object.keys(PAYMENT_METHOD_LABELS) as PaymentMethod[]).map((m) => ({ method: m, amount: Math.round((Number(parts[m]) || 0) * 100) / 100 })).filter((p) => p.amount > 0)
+  const receivedNumber = split ? Math.round(splitPayments.reduce((sum, p) => sum + p.amount, 0) * 100) / 100 : Number(received) || 0
   const totals = computeInvoiceTotals({
     lines: linesPaise,
     discount: discountNumber > 0 ? { type: discount.type, value: discountNumber } : null,
@@ -248,7 +252,7 @@ export function BillingWorkspace({
     taxEnabled,
   })
   const hasLineErrors = lines.some((l) => Boolean(l.error))
-  const canFinalize = lines.length > 0 && !hasLineErrors && !saving
+  const canFinalize = lines.length > 0 && !hasLineErrors && !saving && receivedNumber * 100 <= totals.totalPaise + 0.001 && (!split || Object.values(parts).every((v) => !v || (Number.isFinite(Number(v)) && Number(v) >= 0)))
 
   const applyCustomer = useCallback((id: number) => {
     const found = customerList.find((c) => c.id === id) ?? initialCustomers.find((c) => c.id === id)
@@ -409,6 +413,7 @@ export function BillingWorkspace({
       discount: discountNumber > 0 ? { type: discount.type, value: discountNumber } : null,
       received: receivedNumber,
       paymentMethod: method,
+      payments: split ? splitPayments : undefined,
       notes: notes || null,
     })
       .then((result) => {
@@ -443,6 +448,7 @@ export function BillingWorkspace({
       discount: discountNumber > 0 ? { type: discount.type, value: discountNumber } : null,
       received: receivedNumber,
       paymentMethod: method,
+      payments: split ? splitPayments : undefined,
       notes: notes || null,
       expectedTotalPaise: totals.totalPaise,
     })
@@ -871,6 +877,11 @@ export function BillingWorkspace({
           {step === 'pay' ? (
             <SectionCard title="पैसे कितने मिले?" subtitle={`कुल बिल ${formatINR(totals.totalPaise / 100)}`}>
               <div className="flex flex-col gap-4">
+                <button type="button" onClick={() => setSplit((v) => !v)} className="min-h-12 rounded-2xl border border-lux-line font-bold text-lux-ink">{split ? 'एक तरीके से भुगतान' : 'अलग-अलग तरीके से भुगतान'}</button>
+                {split ? <div className="grid gap-2">
+                  {(Object.keys(PAYMENT_METHOD_LABELS) as PaymentMethod[]).map((m) => <label key={m} className="flex items-center justify-between gap-3"><span className="font-bold text-lux-ink">{PAYMENT_METHOD_LABELS[m]}</span><input type="number" min="0" step="0.01" inputMode="decimal" value={parts[m] ?? ''} onChange={(e) => setParts((p) => ({ ...p, [m]: e.target.value }))} className="min-h-12 w-36 rounded-xl border border-lux-line px-3 text-right" /></label>)}
+                  <p className="font-bold">कुल जमा: {formatINR(receivedNumber)}</p>
+                </div> : <>
                 <label className="flex flex-col gap-1.5">
                   <span className="text-[14px] font-bold text-lux-ink">अभी जमा हुए</span>
                   <input className="h-16 w-full rounded-2xl border border-lux-line bg-lux-card px-4 text-right text-[28px] font-extrabold tabular-nums text-lux-ink focus:border-lux-violet focus:outline-none focus:ring-4 focus:ring-lux-violet/15" inputMode="decimal" value={received} onChange={(e) => setReceived(e.target.value)} placeholder="0" />
@@ -898,7 +909,8 @@ export function BillingWorkspace({
                       </button>
                     ))}
                   </div>
-                </fieldset>
+                </fieldset></>}
+                {receivedNumber * 100 > totals.totalPaise + 0.001 ? <p role="alert" className="font-bold text-lux-rose">जमा राशि बिल से अधिक है</p> : null}
                 <div className={totals.balancePaise > 0 ? 'flex items-center justify-between rounded-2xl bg-lux-rose-soft px-4 py-3' : 'flex items-center justify-between rounded-2xl bg-lux-green-soft px-4 py-3'}>
                   <span className="text-[15px] font-bold text-lux-ink">{totals.balancePaise > 0 ? 'बाकी (उधार)' : 'पूरा पैसा मिल गया'}</span>
                   <span className={totals.balancePaise > 0 ? 'text-[24px] font-extrabold tabular-nums text-lux-rose' : 'text-[24px] font-extrabold tabular-nums text-lux-green'}>{formatINR(totals.balancePaise / 100)}</span>
@@ -986,7 +998,7 @@ export function BillingWorkspace({
               </ul>
               <dl className="flex flex-col gap-1.5 rounded-2xl bg-lux-canvas p-4 text-[15px]">
                 <div className="flex justify-between"><dt className="text-lux-muted">कुल</dt><dd className="tabular-nums font-bold text-lux-ink">{formatINR(totals.totalPaise / 100)}</dd></div>
-                <div className="flex justify-between"><dt className="text-lux-muted">जमा ({PAYMENT_METHOD_LABELS[method]})</dt><dd className="tabular-nums font-bold text-lux-ink">{formatINR(totals.receivedPaise / 100)}</dd></div>
+                <div className="flex justify-between"><dt className="text-lux-muted">जमा ({split ? 'मिश्रित' : PAYMENT_METHOD_LABELS[method]})</dt><dd className="tabular-nums font-bold text-lux-ink">{formatINR(totals.receivedPaise / 100)}</dd></div>
                 <div className="flex justify-between"><dt className="font-bold text-lux-ink">बाकी</dt><dd className={totals.balancePaise > 0 ? 'tabular-nums font-extrabold text-lux-rose' : 'tabular-nums font-extrabold text-lux-green'}>{formatINR(totals.balancePaise / 100)}</dd></div>
               </dl>
               <label className="mt-4 flex flex-col gap-1.5">

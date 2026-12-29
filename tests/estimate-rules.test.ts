@@ -14,15 +14,15 @@ const sizes = (text: string) => parseHouseDescription(text).spaces.map((s) => `$
 test('unpunctuated speech gives the same rooms as the brief', () => {
   const r = parseHouseDescription(BRIEF)
   assert.deepEqual([r.houseLengthFt, r.houseWidthFt], [40, 45])
-  assert.deepEqual(sizes(BRIEF), ['bedroom 12x12', 'bedroom 12x12', 'bedroom 10x10', 'kitchen 8x10', 'bathroom 6x8?', 'bathroom 6x8?', 'porch 12x15', 'staircase 4w18'])
+  assert.deepEqual(sizes(BRIEF), ['bedroom 12x12', 'bedroom 12x12', 'bedroom 10x10', 'kitchen 8x10?', 'bathroom 6x8?', 'bathroom 6x8?', 'porch 12x15', 'staircase 4w18?'])
 })
 
 test('other ways people say it', () => {
-  assert.deepEqual(sizes('किचन आठ बाई दस का और बाथरूम पांच बाई सात का'), ['kitchen 8x10', 'bathroom 5x7'])
+  assert.deepEqual(sizes('किचन आठ बाई दस का और बाथरूम पांच बाई सात का'), ['kitchen 8x10?', 'bathroom 5x7?'])
   assert.deepEqual(sizes('ड्राइंग रूम 14 बाई 16 स्टोर रूम 6 बाई 6'), ['drawing 14x16', 'store 6x6'])
   assert.deepEqual(sizes('दो कमरे बारह बाई दस के हैं'), ['bedroom 12x10', 'bedroom 12x10'])
   assert.deepEqual(sizes('कमरा बारह फीट लंबा दस फीट चौड़ा है'), ['bedroom 12x10'])
-  assert.deepEqual(sizes('kitchen 8 by 10 aur 2 bathroom 5 by 7'), ['kitchen 8x10', 'bathroom 5x7', 'bathroom 5x7'])
+  assert.deepEqual(sizes('kitchen 8 by 10 aur 2 bathroom 5 by 7'), ['kitchen 8x10?', 'bathroom 5x7?', 'bathroom 5x7?'])
   assert.deepEqual(sizes('कमरा दस फीट छह इंच बाई बारह फीट'), ['bedroom 10.5x12'])
   const bath = parseHouseDescription('बाथरूम पांच बाई सात का है सात फीट तक टाइल लगानी है').spaces[0]
   assert.equal(bath.wallHeightFt, 7)

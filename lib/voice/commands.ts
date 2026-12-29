@@ -1,5 +1,5 @@
 import { sellableKey } from '@/lib/retail/estimate'
-import type { CustomerRecord, PricingUnit, RetailProduct } from '@/lib/retail/types'
+import type { CustomerRecord, PaymentMethod, PricingUnit, RetailProduct } from '@/lib/retail/types'
 import { classifyVoiceTokens, extractNumbers, type ClassifiedTokens, type SpokenNumber } from './numbers'
 import { normalizeVoiceText } from './text'
 
@@ -378,7 +378,7 @@ export type ShopCommand =
   | { type: 'outstanding'; customerId: number; say: string }
   /** These two change records, so the caller must show them and wait for a confirming tap. */
   | { type: 'stock_change'; productId: number; variantId: number | null; mode: 'add' | 'remove'; quantity: number; unit: PricingUnit; say: string }
-  | { type: 'record_payment'; customerId: number; amount: number; say: string }
+  | { type: 'record_payment'; customerId: number; amount: number; method: PaymentMethod; say: string }
   | { type: 'report'; question: ReportQuestion; period: 'today' | 'week' | 'month' | 'year'; say: string }
   | { type: 'unknown'; say: string }
 
@@ -407,6 +407,17 @@ const NAV_RULES: { href: string; label: string; phrases: string[] }[] = [
   { href: '/admin/dashboard', label: 'डैशबोर्ड', phrases: ['डैशबोर्ड', 'dashboard', 'होम', 'मुख्य'] },
 ]
 
+export function spokenPaymentMethod(query: string): PaymentMethod | null {
+  const methods: [PaymentMethod, string[]][] = [
+    ['upi', ['upi', 'यूपीआई', 'यूपी आई', 'फोनपे', 'phonepe', 'paytm', 'paytm से', 'गूगल पे', 'google pay']],
+    ['bank', ['bank', 'बैंक', 'neft', 'rtgs', 'imps']],
+    ['card', ['card', 'कार्ड']],
+    ['cash', ['cash', 'नकद', 'कैश']],
+  ]
+  const matches = methods.filter(([, phrases]) => hasAny(query, phrases))
+  return matches.length === 1 ? matches[0][0] : null
+}
+
 export function parseShopCommand(raw: string, ctx: BillParserContext): ShopCommand {
   const classified = classifyVoiceTokens(raw)
   const tokens = classified.tokens
@@ -426,7 +437,10 @@ export function parseShopCommand(raw: string, ctx: BillParserContext): ShopComma
   const customer = matchCustomers(query, ctx.customers)
   const amounts = numbers.filter((n) => n.value > 0 && n.value < 100_000_000 && !dims.indices.has(n.start))
   if (customer.confident && amounts.length > 0 && hasAny(query, ['जमा', 'दिए', 'दिया', 'मिले', 'मिला', 'भुगतान', 'payment'])) {
-    return { type: 'record_payment', customerId: customer.confident.id, amount: amounts[0].value, say: `${customer.confident.name} से ${amounts[0].value} रुपये मिले। सही है तो हरा बटन दबाएं` }
+    const method = spokenPaymentMethod(query)
+    if (!method) return { type: 'unknown', say: 'भुगतान का तरीका बताइए — नकद, UPI, बैंक या कार्ड। पूरा वाक्य फिर बोलें।' }
+    const amount = amounts[0].value
+    return { type: 'record_payment', customerId: customer.confident.id, amount, method, say: `${customer.confident.name} से ${amount} रुपये ${method} से मिले। सही है तो हरा बटन दबाएं` }
   }
 
   const removing = hasAny(query, ['घटा', 'घटाओ', 'घटा दो', 'निकालो', 'निकाल दो', 'टूट', 'टूटा', 'टूटे', 'टूटी', 'खराब'])

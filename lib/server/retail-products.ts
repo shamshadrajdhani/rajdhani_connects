@@ -316,15 +316,17 @@ export async function saveProduct(admin: Admin, id: number | null, input: Produc
     status: input.status,
   }
 
-  if (id) {
-    const existing = await queryOne<{ id: number }>('SELECT id FROM products WHERE id = ?', [id])
-    if (!existing) return { ok: false, error: 'प्रोडक्ट नहीं मिला' }
-    // Stock is deliberately not written here; it changes only through stock movements.
+  if (id) return withTransaction(async (conn) => {
+    const existing = await queryOne<{ id: number; pricing_unit: string; stock_qty: number; pieces_per_box: number | null; coverage_per_box: number | null }>('SELECT id, pricing_unit, stock_qty, pieces_per_box, coverage_per_box FROM products WHERE id = ? FOR UPDATE', [id], conn)
+    if (!existing) return { ok: false as const, error: 'प्रोडक्ट नहीं मिला' }
+    // Inventory is stored in the current pricing unit. Never reinterpret posted stock.
+    const changed = existing.pricing_unit !== input.pricingUnit || Number(existing.pieces_per_box ?? 0) !== Number(input.piecesPerBox ?? 0) || Number(existing.coverage_per_box ?? 0) !== Number(input.coveragePerBoxSqft ?? 0)
+    if (changed && (Number(existing.stock_qty) !== 0 || await queryOne('SELECT id FROM inventory_movements WHERE product_id = ? AND variant_id IS NULL LIMIT 1', [id], conn))) return { ok: false as const, error: 'स्टॉक या पुराने लेनदेन वाले सामान की इकाई/पैकिंग सीधे नहीं बदल सकते। नई वैरिएंट बनाएं।' }
     const keys = Object.keys(fields)
-    await execute(`UPDATE products SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, [...Object.values(fields), id])
-    await writeAudit({ actorType: 'admin', actorId: admin.adminId, action: 'product.update', entityType: 'product', entityId: id, summary: `Product updated: ${input.name}` })
-    return { ok: true, id }
-  }
+    await execute(`UPDATE products SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, [...Object.values(fields), id], conn)
+    await writeAudit({ actorType: 'admin', actorId: admin.adminId, action: 'product.update', entityType: 'product', entityId: id, summary: `Product updated: ${input.name}` }, conn)
+    return { ok: true as const, id }
+  })
 
   const openingStock = input.stockQty ?? 0
   const newId = await withTransaction(async (conn) => {
@@ -389,15 +391,19 @@ export async function saveVariant(admin: Admin, productId: number, variantId: nu
   const vendor = await queryOne<{ id: number }>('SELECT id FROM products WHERE id = ?', [productId])
   if (!vendor) return { ok: false, error: 'प्रोडक्ट नहीं मिला' }
   const values = [input.label, input.lengthMm, input.widthMm, input.thicknessMm, input.finish, input.colour, input.imageUrl, input.purchasePrice, input.sellingPrice, input.pricingUnit, input.piecesPerBox, input.coveragePerBoxSqft, input.minStock ?? 0, input.status]
-  if (variantId) {
+  if (variantId) return withTransaction(async (conn) => {
+    const existing = await queryOne<{ pricing_unit: string; stock_qty: number; pieces_per_box: number | null; coverage_per_box: number | null }>('SELECT pricing_unit, stock_qty, pieces_per_box, coverage_per_box FROM product_variants WHERE id = ? AND product_id = ? FOR UPDATE', [variantId, productId], conn)
+    if (!existing) return { ok: false as const, error: 'वैरिएंट नहीं मिला' }
+    const changed = existing.pricing_unit !== input.pricingUnit || Number(existing.pieces_per_box ?? 0) !== Number(input.piecesPerBox ?? 0) || Number(existing.coverage_per_box ?? 0) !== Number(input.coveragePerBoxSqft ?? 0)
+    if (changed && (Number(existing.stock_qty) !== 0 || await queryOne('SELECT id FROM inventory_movements WHERE variant_id = ? LIMIT 1', [variantId], conn))) return { ok: false as const, error: 'पुराने स्टॉक की इकाई या पैकिंग नहीं बदल सकते। नई वैरिएंट बनाएं।' }
     const res = await execute(
       `UPDATE product_variants SET label = ?, length_mm = ?, width_mm = ?, thickness_mm = ?, finish = ?, colour = ?, image_url = ?, purchase_price = ?, selling_price = ?, pricing_unit = ?, pieces_per_box = ?, coverage_per_box = ?, min_stock = ?, status = ? WHERE id = ? AND product_id = ?`,
-      [...values, variantId, productId],
+      [...values, variantId, productId], conn,
     )
-    if (res.affectedRows === 0) return { ok: false, error: 'वेरिएंट नहीं मिला' }
-    await writeAudit({ actorType: 'admin', actorId: admin.adminId, action: 'variant.update', entityType: 'product_variant', entityId: variantId, summary: `Variant updated: ${input.label}` })
-    return { ok: true, id: variantId }
-  }
+    if (res.affectedRows === 0) return { ok: false as const, error: 'वेरिएंट नहीं मिला' }
+    await writeAudit({ actorType: 'admin', actorId: admin.adminId, action: 'variant.update', entityType: 'product_variant', entityId: variantId, summary: `Variant updated: ${input.label}` }, conn)
+    return { ok: true as const, id: variantId }
+  })
   const opening = input.stockQty ?? 0
   const newId = await withTransaction(async (conn) => {
     const result = await execute(
@@ -457,12 +463,12 @@ export async function saveCategory(admin: Admin, id: number | null, input: z.inf
 export const stockInputSchema = z.object({
   productId: z.coerce.number().int().positive(),
   variantId: z.preprocess((v) => (v === '' || v == null || v === '0' ? null : Number(v)), z.number().int().positive().nullable()),
-  quantity: z.coerce.number().positive('मात्रा 0 से ज़्यादा हो').max(10_000_000),
+  quantity: z.coerce.number().min(0).max(10_000_000),
   unit: z.string().refine(isPricingUnit, 'यूनिट ठीक नहीं').optional(),
   mode: z.enum(['add', 'set', 'remove']).default('add'),
   note: optionalText(255),
   idempotencyKey: z.string().trim().min(8).max(80).nullish(),
-})
+}).refine((v) => v.mode === 'set' || v.quantity > 0, { path: ['quantity'], message: 'जोड़ने या घटाने की मात्रा 0 से ज़्यादा हो' })
 
 async function loadStockTarget(conn: Conn, productId: number, variantId: number | null, lock = false) {
   if (variantId) {
@@ -495,7 +501,7 @@ export async function adjustStock(
     }
     const pricingUnit = pricingUnitOf(target.pricing_unit)
     let quantity = input.quantity
-    if (input.unit && input.unit !== pricingUnit) {
+    if (quantity !== 0 && input.unit && input.unit !== pricingUnit) {
       const converted = convertQuantity(quantity, input.unit, pricingUnit, {
         pricingUnit,
         piecesPerBox: target.pieces_per_box as number | null,

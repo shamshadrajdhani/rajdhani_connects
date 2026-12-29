@@ -247,6 +247,41 @@ export const RETAIL_TABLES_DDL: string[] = [
     CONSTRAINT fk_return_items_return FOREIGN KEY (return_id) REFERENCES invoice_returns (id) ON DELETE CASCADE,
     CONSTRAINT fk_return_items_item FOREIGN KEY (invoice_item_id) REFERENCES invoice_items (id) ON DELETE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  `CREATE TABLE IF NOT EXISTS retail_suppliers (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, name VARCHAR(120) NOT NULL, mobile VARCHAR(20) NULL, address VARCHAR(255) NULL, gstin VARCHAR(30) NULL,
+ created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  `CREATE TABLE IF NOT EXISTS retail_purchases (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, supplier_id BIGINT UNSIGNED NOT NULL, supplier_invoice VARCHAR(100) NULL,
+ total_amount DECIMAL(14,2) NOT NULL, transport DECIMAL(14,2) NOT NULL DEFAULT 0, loading_cost DECIMAL(14,2) NOT NULL DEFAULT 0,
+ tax_amount DECIMAL(14,2) NOT NULL DEFAULT 0, received_on DATE NOT NULL, idempotency_key VARCHAR(80) NOT NULL UNIQUE,
+ created_by_admin_id BIGINT UNSIGNED NOT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ KEY idx_purchase_supplier (supplier_id, received_on),
+ CONSTRAINT fk_retail_purchase_supplier FOREIGN KEY (supplier_id) REFERENCES retail_suppliers(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  `CREATE TABLE IF NOT EXISTS retail_purchase_items (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, purchase_id BIGINT UNSIGNED NOT NULL, product_id BIGINT UNSIGNED NOT NULL, variant_id BIGINT UNSIGNED NULL,
+ product_name VARCHAR(200) NOT NULL, unit VARCHAR(20) NOT NULL, quantity DECIMAL(14,3) NOT NULL, damaged_qty DECIMAL(14,3) NOT NULL,
+ rate DECIMAL(14,2) NOT NULL, batch_label VARCHAR(80) NULL,
+ KEY idx_retail_purchase_item_product(product_id,variant_id),
+ CONSTRAINT fk_retail_purchase_item_purchase FOREIGN KEY(purchase_id) REFERENCES retail_purchases(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  `CREATE TABLE IF NOT EXISTS retail_supplier_payments (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, supplier_id BIGINT UNSIGNED NOT NULL, purchase_id BIGINT UNSIGNED NULL,
+ amount DECIMAL(14,2) NOT NULL, method VARCHAR(20) NOT NULL, paid_on DATE NOT NULL, note VARCHAR(255) NULL, idempotency_key VARCHAR(80) NOT NULL UNIQUE,
+ created_by_admin_id BIGINT UNSIGNED NOT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ KEY idx_supplier_payment_date(paid_on), KEY idx_supplier_payment_supplier(supplier_id),
+ CONSTRAINT fk_retail_payment_supplier FOREIGN KEY(supplier_id) REFERENCES retail_suppliers(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  `CREATE TABLE IF NOT EXISTS retail_expenses (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, category VARCHAR(60) NOT NULL, amount DECIMAL(14,2) NOT NULL, method VARCHAR(20) NOT NULL,
+ spent_on DATE NOT NULL, note VARCHAR(255) NULL, idempotency_key VARCHAR(80) NOT NULL UNIQUE,
+ created_by_admin_id BIGINT UNSIGNED NOT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, KEY idx_retail_expense_date(spent_on)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+  `CREATE TABLE IF NOT EXISTS retail_cash_days (
+ shop_date DATE PRIMARY KEY, opening_amount DECIMAL(14,2) NOT NULL, expected_closing DECIMAL(14,2) NULL, counted_closing DECIMAL(14,2) NULL,
+ opened_by BIGINT UNSIGNED NOT NULL, closed_by BIGINT UNSIGNED NULL, closed_at DATETIME NULL, note VARCHAR(255) NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 ]
 
 // Columns on the retail tables themselves, for databases that already ran an earlier build of this module.
