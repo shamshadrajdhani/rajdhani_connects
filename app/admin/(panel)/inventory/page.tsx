@@ -50,16 +50,30 @@ function StockRow({ row }: { row: InventoryRow }) {
   )
 }
 
-export default async function InventoryPage({ searchParams }: { searchParams: Promise<{ filter?: string }> }) {
-  const { filter } = await searchParams
+export default async function InventoryPage({ searchParams }: { searchParams: Promise<{ filter?: string; category?: string }> }) {
+  const { filter, category } = await searchParams
   const activeFilter = filter === 'low' || filter === 'out' ? filter : 'all'
   const [inventory, movements, products, customers] = await Promise.all([listInventory(), listStockMovements(undefined, 40), listSellableProducts(), listCustomers()])
+  const categories = [...new Set(inventory.map((r) => r.categoryName).filter((c): c is string => Boolean(c)))].map((name) => {
+    const items = inventory.filter((r) => r.categoryName === name)
+    return { name, image: items.find((r) => r.imageUrl)?.imageUrl ?? null, total: items.length, trouble: items.filter((r) => r.status !== 'ok').length }
+  })
+  const activeCategory = categories.some((c) => c.name === category) ? category! : null
+  const inCategory = activeCategory ? inventory.filter((r) => r.categoryName === activeCategory) : inventory
   const counts = {
-    all: inventory.length,
-    low: inventory.filter((r) => r.status === 'low').length,
-    out: inventory.filter((r) => r.status === 'out').length,
+    all: inCategory.length,
+    low: inCategory.filter((r) => r.status === 'low').length,
+    out: inCategory.filter((r) => r.status === 'out').length,
   }
-  const rows = activeFilter === 'all' ? inventory : inventory.filter((r) => r.status === activeFilter)
+  const rows = activeFilter === 'all' ? inCategory : inCategory.filter((r) => r.status === activeFilter)
+  const href = (next: { filter?: string; category?: string | null }) => {
+    const q = new URLSearchParams()
+    const f = next.filter ?? activeFilter
+    const c = next.category === undefined ? activeCategory : next.category
+    if (f !== 'all') q.set('filter', f)
+    if (c) q.set('category', c)
+    return `/admin/inventory${q.size ? `?${q}` : ''}`
+  }
 
   return (
     <div className="flex flex-col gap-5">
@@ -76,11 +90,25 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
 
       <ShopVoice products={products} customers={customers.map((c) => ({ id: c.id, name: c.name, mobile: c.mobile }))} examples={['क्या खत्म हो गया?', ...products.slice(0, 1).flatMap((p) => [`${p.hindiName || p.name} का स्टॉक बताओ`])]} />
 
+      <nav aria-label="श्रेणी" className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
+        {categories.map((c) => (
+          <Link key={c.name} href={href({ category: activeCategory === c.name ? null : c.name })} scroll={false} aria-current={activeCategory === c.name ? 'true' : undefined} className={cn('flex min-h-18 items-center gap-3 rounded-[22px] border p-2.5', activeCategory === c.name ? 'border-lux-gold bg-lux-gold-soft' : 'border-lux-line bg-lux-card')}>
+            <span className="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-lux-canvas text-lux-muted">
+              {c.image ? <img src={c.image} alt="" loading="lazy" className="size-full object-cover" /> : <PackagePlus className="size-5" aria-hidden="true" />}
+            </span>
+            <span className="min-w-0">
+              <span className="line-clamp-2 text-[14.5px] font-extrabold leading-snug text-lux-ink">{c.name}</span>
+              <span className={cn('block text-[12px] font-bold', c.trouble ? 'text-lux-rose' : 'text-lux-green')}>{c.trouble ? `${c.trouble} पर ध्यान दें` : `${c.total} ठीक`}</span>
+            </span>
+          </Link>
+        ))}
+      </nav>
+
       <nav aria-label="स्टॉक छाँटें" className="flex gap-1.5 self-start rounded-full border border-lux-line bg-lux-card p-1.5">
         {FILTERS.map((f) => (
           <Link
             key={f.value}
-            href={f.value === 'all' ? '/admin/inventory' : `/admin/inventory?filter=${f.value}`}
+            href={href({ filter: f.value })}
             aria-current={activeFilter === f.value ? 'page' : undefined}
             className={cn('inline-flex min-h-11 items-center gap-2 rounded-full px-4 text-[14.5px] font-bold transition-colors', activeFilter === f.value ? 'bg-lux-ink text-white' : 'text-lux-muted hover:bg-lux-gold-soft hover:text-lux-ink')}
           >

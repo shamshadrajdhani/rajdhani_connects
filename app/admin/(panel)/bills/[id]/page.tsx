@@ -128,7 +128,7 @@ export default async function BillDetailPage({ params }: { params: Promise<{ id:
                 </td>
                 <td className="py-2.5 px-2 text-right tabular-nums">
                   <span className="block font-bold">{item.quantity} {unitLabel(item.unit)}</span>
-                  {item.pieces != null ? <span className="block text-[12px] text-lux-muted">{Math.round(item.pieces * 100) / 100} नग</span> : null}
+                  {item.pieces != null ? <span className="block text-[12px] text-lux-muted">{Math.round(item.pieces)} नग</span> : null}
                   {item.coverageSqft != null ? <span className="block text-[12px] text-lux-muted">{Math.round(item.coverageSqft * 100) / 100} वर्ग फुट</span> : null}
                 </td>
                 <td className="py-2.5 px-2 text-right tabular-nums">{formatINR(item.rate)}<span className="block text-[12px] text-lux-muted">/ {unitLabel(item.pricingUnit)}</span></td>

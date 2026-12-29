@@ -21,7 +21,7 @@ export interface SettingsFormValues {
   adhesiveBedMm: number
   adhesiveBagKg: number
   adhesiveProductId: number | null
-  groutKgPerSqft: number
+  groutJointMm: number
   groutPackKg: number
   groutProductId: number | null
 }
@@ -48,7 +48,7 @@ export function SettingsForm({
     adhesiveBedMm: String(values.adhesiveBedMm),
     adhesiveBagKg: String(values.adhesiveBagKg),
     adhesiveProductId: values.adhesiveProductId ? String(values.adhesiveProductId) : '',
-    groutKgPerSqft: String(values.groutKgPerSqft),
+    groutJointMm: String(values.groutJointMm),
     groutPackKg: String(values.groutPackKg),
     groutProductId: values.groutProductId ? String(values.groutProductId) : '',
   })
@@ -87,7 +87,7 @@ export function SettingsForm({
         adhesiveBedMm: Number(state.adhesiveBedMm) || 3,
         adhesiveBagKg: Number(state.adhesiveBagKg) || 20,
         adhesiveProductId: state.adhesiveProductId ? Number(state.adhesiveProductId) : null,
-        groutKgPerSqft: Number(state.groutKgPerSqft) || 0,
+        groutJointMm: Number(state.groutJointMm) || 0,
         groutPackKg: Number(state.groutPackKg) || 1,
         groutProductId: state.groutProductId ? Number(state.groutProductId) : null,
       })
@@ -164,8 +164,8 @@ export function SettingsForm({
           <Field label="बैग का वज़न (किलो)">
             <input className={inputCls} inputMode="decimal" value={String(state.adhesiveBagKg)} onChange={(e) => set('adhesiveBagKg', e.target.value)} />
           </Field>
-          <Field label="ग्राउट किलो प्रति वर्ग फुट">
-            <input className={inputCls} inputMode="decimal" value={String(state.groutKgPerSqft)} onChange={(e) => set('groutKgPerSqft', e.target.value)} />
+          <Field label="टाइल के बीच का गैप (मिमी)">
+            <input className={inputCls} inputMode="decimal" value={String(state.groutJointMm)} onChange={(e) => set('groutJointMm', e.target.value)} />
           </Field>
           <Field label="ग्राउट पैक (किलो)">
             <input className={inputCls} inputMode="decimal" value={String(state.groutPackKg)} onChange={(e) => set('groutPackKg', e.target.value)} />

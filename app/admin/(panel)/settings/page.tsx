@@ -33,7 +33,7 @@ export default async function SettingsPage() {
           adhesiveBedMm: settings.estimate.adhesiveBedMm,
           adhesiveBagKg: settings.estimate.adhesiveBagKg,
           adhesiveProductId: settings.estimate.adhesiveProductId,
-          groutKgPerSqft: settings.estimate.groutKgPerSqft,
+          groutJointMm: settings.estimate.groutJointMm,
           groutPackKg: settings.estimate.groutPackKg,
           groutProductId: settings.estimate.groutProductId,
         }}

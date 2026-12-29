@@ -633,7 +633,7 @@ export function BillingWorkspace({
                           <span className="block text-[16px] font-extrabold leading-snug text-lux-ink">{line.hindiName || line.name}</span>
                           <span className="mt-0.5 block text-[12.5px] font-semibold text-lux-muted">
                             भाव {formatINR(line.rate)} / {UNIT_LABELS[line.pricingUnit].hi}
-                            {line.pieces != null ? ` · ${Math.round(line.pieces * 100) / 100} नग` : ''}
+                            {line.pieces != null ? ` · ${Math.round(line.pieces)} नग` : ''}
                             {line.coverageSqft != null ? ` · ${Math.round(line.coverageSqft * 100) / 100} वर्ग फुट` : ''}
                           </span>
                         </span>

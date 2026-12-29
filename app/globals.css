@@ -279,16 +279,16 @@ font[style] {
   animation: rc-voice 900ms ease-in-out infinite;
 }
 
-/* Bills: printing shows only the invoice sheet, whether A4 or a thermal roll is chosen. */
+/* Printing shows only the invoice sheet. Pages without one, contractor pages included, print as before. */
 @media print {
-  body {
+  body:has(.print-area) {
     background: #ffffff !important;
   }
-  body * {
+  body:has(.print-area) * {
     visibility: hidden;
   }
-  .print-area,
-  .print-area * {
+  body:has(.print-area) .print-area,
+  body:has(.print-area) .print-area * {
     visibility: visible;
   }
   .print-area {
@@ -302,8 +302,5 @@ font[style] {
     border: 0 !important;
     border-radius: 0 !important;
     box-shadow: none !important;
-  }
-  @page {
-    margin: 10mm;
   }
 }

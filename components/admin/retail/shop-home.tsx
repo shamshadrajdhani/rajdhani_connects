@@ -159,9 +159,9 @@ function SummaryCard({ label, value, sub, tone, href }: { label: string; value: 
   }[tone]
   const body = (
     <>
-      <p className="text-[13px] font-bold leading-snug text-lux-muted">{label}</p>
+      <p className={`text-[13px] font-bold leading-snug ${tone === 'ink' ? 'text-white/80' : 'text-lux-muted'}`}>{label}</p>
       <p className={tone === 'ink' ? 'mt-1 text-[24px] font-extrabold leading-none tabular-nums tracking-tight text-white sm:text-[28px]' : tone === 'green' ? 'mt-1 text-[24px] font-extrabold leading-none tabular-nums tracking-tight text-lux-green sm:text-[28px]' : tone === 'amber' ? 'mt-1 text-[24px] font-extrabold leading-none tabular-nums tracking-tight text-lux-amber sm:text-[28px]' : 'mt-1 text-[24px] font-extrabold leading-none tabular-nums tracking-tight text-lux-rose sm:text-[28px]'}>{value}</p>
-      <p className="mt-1 text-[12px] text-lux-muted">{sub}</p>
+      <p className={tone === 'ink' ? 'mt-1 text-[12px] text-white/70' : 'mt-1 text-[12px] text-lux-muted'}>{sub}</p>
     </>
   )
   const shell = tone === 'ink' ? 'rounded-[26px] bg-lux-ink p-4' : 'rounded-[26px] border border-lux-line bg-lux-card p-4'

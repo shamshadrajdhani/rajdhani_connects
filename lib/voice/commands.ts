@@ -453,7 +453,7 @@ export function parseShopCommand(raw: string, ctx: BillParserContext): ShopComma
     }
   }
 
-  if (hasAny(query, ['स्टॉक', 'stock'])) {
+  if (hasAny(query, ['स्टॉक', 'stock']) && hasAny(query, ['बताओ', 'बता दो', 'कितना', 'कितने', 'कितनी'])) {
     const match = matchProducts(productQueryFromTokens(tokens, classified, numbers, dims.indices, unitHit, new Set()), ctx.products, dims.dimsMm)
     if (match.confident) return { type: 'price', productId: match.confident.id, variantId: match.confident.variantId ?? null, say: '' }
   }
