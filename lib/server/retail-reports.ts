@@ -25,7 +25,16 @@ async function sumSales(startUtc: string, endUtc: string) {
     "SELECT COUNT(*) AS cnt, COALESCE(SUM(total_amount), 0) AS total FROM invoices WHERE status = 'final' AND created_at >= ? AND created_at < ?",
     [startUtc, endUtc],
   )
-  return { count: Number(row?.cnt) || 0, totalPaise: toPaise(row?.total ?? 0) }
+  return { count: Number(row?.cnt) || 0, totalPaise: toPaise(row?.total ?? 0) - (await sumReturns(startUtc, endUtc)) }
+}
+
+/** Goods returned in the period, valued as on their credit notes. Cancelled bills already count as zero. */
+async function sumReturns(startUtc: string, endUtc: string) {
+  const row = await queryOne<{ total: number | string | null }>(
+    "SELECT COALESCE(SUM(r.total_amount), 0) AS total FROM invoice_returns r JOIN invoices i ON i.id = r.invoice_id WHERE i.status = 'final' AND r.created_at >= ? AND r.created_at < ?",
+    [startUtc, endUtc],
+  )
+  return toPaise(row?.total ?? 0)
 }
 
 async function sumReceived(startDate: string, endDate: string) {
@@ -83,7 +92,9 @@ export interface SalesReport {
   period: ReportPeriod
   startDate: string
   endDate: string
+  /** Net of returns. */
   salesPaise: number
+  returnsPaise: number
   invoiceCount: number
   subtotalPaise: number
   discountPaise: number
@@ -100,14 +111,17 @@ export interface SalesReport {
 
 export async function getSalesReport(period: ReportPeriod): Promise<SalesReport> {
   const range = istPeriodRange(period)
-  const [totals, profitRow, topRows, categoryRows, methodRows, received, cancelled] = await Promise.all([
+  const [returnsPaise, totals, profitRow, topRows, categoryRows, methodRows, received, cancelled] = await Promise.all([
+    sumReturns(range.start, range.end),
     queryOne<Record<string, unknown>>(
       "SELECT COUNT(*) AS cnt, COALESCE(SUM(subtotal), 0) AS subtotal, COALESCE(SUM(discount_amount), 0) AS discount, COALESCE(SUM(tax_amount), 0) AS tax, COALESCE(SUM(total_amount), 0) AS total FROM invoices WHERE status = 'final' AND created_at >= ? AND created_at < ?",
       [range.start, range.end],
     ),
     queryOne<{ profit: number | string | null; costed_lines: number | string | null }>(
-      `SELECT SUM(CASE WHEN ii.cost_rate IS NOT NULL AND ii.cost_rate > 0 THEN (ii.rate - ii.cost_rate) * ii.pricing_qty END) AS profit,
-              COUNT(CASE WHEN ii.cost_rate IS NOT NULL AND ii.cost_rate > 0 THEN 1 END) AS costed_lines
+      // Profit after the bill discount and returned goods, only when every line sold has a purchase price.
+      `SELECT SUM((ii.line_amount * (i.subtotal - i.discount_amount) / NULLIF(i.subtotal, 0) - ii.cost_rate * ii.pricing_qty)
+                * (1 - COALESCE((SELECT SUM(ri.pricing_qty) FROM invoice_return_items ri WHERE ri.invoice_item_id = ii.id), 0) / ii.pricing_qty)) AS profit,
+              CASE WHEN COUNT(*) > 0 AND SUM(ii.cost_rate IS NULL OR ii.cost_rate <= 0) = 0 THEN COUNT(*) ELSE 0 END AS costed_lines
        FROM invoice_items ii JOIN invoices i ON i.id = ii.invoice_id WHERE i.status = 'final' AND i.created_at >= ? AND i.created_at < ?`,
       [range.start, range.end],
     ),
@@ -135,13 +149,14 @@ export async function getSalesReport(period: ReportPeriod): Promise<SalesReport>
   ])
   const invoiceCount = Number(totals?.cnt) || 0
   const money = (key: string) => toPaise(Number(totals?.[key]) || 0)
-  const salesPaise = money('total')
+  const salesPaise = money('total') - returnsPaise
   const costedLines = Number(profitRow?.costed_lines) || 0
   return {
     period,
     startDate: range.startDate,
     endDate: range.endDate,
     salesPaise,
+    returnsPaise,
     invoiceCount,
     subtotalPaise: money('subtotal'),
     discountPaise: money('discount'),

@@ -90,6 +90,7 @@ export const paymentInputSchema = z.object({
   method: z.string().optional(),
   note: z.preprocess((v) => (v === '' || v == null ? null : v), z.string().trim().max(255).nullable()),
   paidOn: z.preprocess((v) => (v === '' || v == null ? null : v), z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable()),
+  idempotencyKey: z.string().trim().min(8).max(70).nullish(),
 })
 
 /**
@@ -108,8 +109,13 @@ export async function recordPayment(
 
   try {
     return await withTransaction(async (conn) => {
-      const customer = await queryOne<{ id: number; name: string }>('SELECT id, name FROM customers WHERE id = ? LIMIT 1', [input.customerId], conn)
+      const customer = await queryOne<{ id: number; name: string }>('SELECT id, name FROM customers WHERE id = ? LIMIT 1 FOR UPDATE', [input.customerId], conn)
       if (!customer) return { ok: false as const, error: 'ग्राहक नहीं मिला' }
+      if (input.idempotencyKey) {
+        // The customer row is locked, so a repeated tap waits here and then finds the first payment.
+        const posted = await query<{ invoice_id: number; amount: string | number }>('SELECT invoice_id, amount FROM invoice_payments WHERE idempotency_key LIKE ?', [`${input.idempotencyKey}#%`], conn)
+        if (posted.length > 0) return { ok: true as const, appliedPaise: posted.reduce((sum, p) => sum + toPaise(p.amount), 0), invoiceIds: posted.map((p) => Number(p.invoice_id)) }
+      }
 
       const invoices = await query<{ id: number; invoice_number: string; balance_amount: string | number }>(
         input.invoiceId
@@ -140,8 +146,8 @@ export async function recordPayment(
           conn,
         )
         await execute(
-          'INSERT INTO invoice_payments (invoice_id, customer_id, amount, method, note, paid_on, created_by_admin_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
-          [inv.id, input.customerId, fromPaise(apply), method, input.note ?? `भुगतान — ${inv.invoice_number}`, paidOn, admin.adminId],
+          'INSERT INTO invoice_payments (invoice_id, customer_id, amount, method, note, paid_on, created_by_admin_id, idempotency_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+          [inv.id, input.customerId, fromPaise(apply), method, input.note ?? `भुगतान — ${inv.invoice_number}`, paidOn, admin.adminId, input.idempotencyKey ? `${input.idempotencyKey}#${touched.length}` : null],
           conn,
         )
         touched.push(inv.id)

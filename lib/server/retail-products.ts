@@ -443,6 +443,7 @@ export const stockInputSchema = z.object({
   unit: z.string().refine(isPricingUnit, 'यूनिट ठीक नहीं').optional(),
   mode: z.enum(['add', 'set', 'remove']).default('add'),
   note: optionalText(255),
+  idempotencyKey: z.string().trim().min(8).max(80).nullish(),
 })
 
 async function loadStockTarget(conn: Conn, productId: number, variantId: number | null, lock = false) {
@@ -470,6 +471,10 @@ export async function adjustStock(
   return withTransaction(async (conn) => {
     const target = await loadStockTarget(conn, input.productId, input.variantId, true)
     if (!target) return { ok: false as const, error: 'प्रोडक्ट नहीं मिला' }
+    if (input.idempotencyKey) {
+      const posted = await queryOne<{ id: number }>('SELECT id FROM inventory_movements WHERE idempotency_key = ?', [input.idempotencyKey], conn)
+      if (posted) return { ok: true as const, newStock: Number(target.stock_qty) || 0, movementId: Number(posted.id) }
+    }
     const pricingUnit = pricingUnitOf(target.pricing_unit)
     let quantity = input.quantity
     if (input.unit && input.unit !== pricingUnit) {
@@ -493,8 +498,8 @@ export async function adjustStock(
 
     const type = delta > 0 ? (input.mode === 'set' ? 'adjustment_in' : 'purchase_in') : input.mode === 'set' ? 'adjustment_out' : 'adjustment_out'
     const movement = await execute(
-      `INSERT INTO inventory_movements (product_id, variant_id, movement_type, quantity, unit, reference_type, note, created_by_admin_id) VALUES (?, ?, ?, ?, ?, 'manual', ?, ?)`,
-      [input.productId, input.variantId, type, Math.abs(delta), pricingUnit, input.note ?? (input.mode === 'set' ? 'स्टॉक ठीक किया' : input.mode === 'add' ? 'नया स्टॉक आया' : 'स्टॉक घटाया'), admin.adminId],
+      `INSERT INTO inventory_movements (product_id, variant_id, movement_type, quantity, unit, reference_type, note, created_by_admin_id, idempotency_key) VALUES (?, ?, ?, ?, ?, 'manual', ?, ?, ?)`,
+      [input.productId, input.variantId, type, Math.abs(delta), pricingUnit, input.note ?? (input.mode === 'set' ? 'स्टॉक ठीक किया' : input.mode === 'add' ? 'नया स्टॉक आया' : 'स्टॉक घटाया'), admin.adminId, input.idempotencyKey ?? null],
       conn,
     )
     await writeAudit({ actorType: 'admin', actorId: admin.adminId, action: 'stock.adjust', entityType: 'product', entityId: input.productId, summary: `Stock ${current} → ${next} ${pricingUnit}`, metadata: { variantId: input.variantId, mode: input.mode } }, conn)

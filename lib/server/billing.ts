@@ -1,9 +1,9 @@
 import { z } from 'zod'
-import { computeInvoiceTotals, fromPaise, toPaise } from '@/lib/retail/money'
+import { computeInvoiceTotals, fromPaise, roundQuantity, toPaise } from '@/lib/retail/money'
 import { computeLine } from '@/lib/retail/units'
 import { isPaymentMethod, isPricingUnit, PAYMENT_METHOD_LABELS, UNIT_LABELS, type PackSpec, type PaymentMethod, type PricingUnit } from '@/lib/retail/types'
 import { writeAudit } from './audit'
-import { execute, query, queryOne, withTransaction, type Conn } from './db'
+import { execute, isDuplicateKeyError, query, queryOne, withTransaction, type Conn } from './db'
 import { getRetailSettings, istToday } from './retail-settings'
 
 type Admin = { adminId: number; role: string }
@@ -149,18 +149,30 @@ export async function createInvoice(admin: Admin, rawInput: unknown): Promise<Bi
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? 'बिल की जानकारी ठीक नहीं' }
   const input = parsed.data
   const method: PaymentMethod = isPaymentMethod(input.paymentMethod) ? input.paymentMethod : 'cash'
+  // Read before the transaction: asking the pool for a second connection while holding one can
+  // exhaust the pool and freeze every request, including the contractor app's.
+  const settings = await getRetailSettings()
 
   try {
-    return await withTransaction(async (conn) => {
+    return await retryDeadlock(() => withTransaction(async (conn) => {
       const existing = await queryOne<{ id: number; invoice_number: string; total_amount: string | number }>('SELECT id, invoice_number, total_amount FROM invoices WHERE idempotency_key = ? LIMIT 1', [input.idempotencyKey], conn)
       if (existing) return { ok: true as const, id: Number(existing.id), invoiceNumber: existing.invoice_number, duplicate: true, totalPaise: toPaise(existing.total_amount) }
 
-      const settings = await getRetailSettings()
-      const loaded: LoadedItem[] = []
-      for (const item of input.items) {
+      if (input.customerId) {
+        const customer = await queryOne<{ name: string; mobile: string | null }>('SELECT name, mobile FROM customers WHERE id = ?', [input.customerId], conn)
+        if (!customer) return { ok: false as const, error: 'ग्राहक नहीं मिला' }
+        input.customerName = customer.name
+        input.customerMobile = customer.mobile
+      }
+
+      // Rows are locked in one fixed order so two bills with the same goods cannot block each other,
+      // then put back in the order the admin added them.
+      const loaded: LoadedItem[] = new Array(input.items.length)
+      const lockOrder = input.items.map((item, index) => ({ item, index })).sort((a, b) => a.item.productId - b.item.productId || (a.item.variantId ?? 0) - (b.item.variantId ?? 0))
+      for (const { item, index } of lockOrder) {
         const result = await loadItemForBilling(conn, item, settings.taxEnabled, settings.defaultTaxRatePct)
         if (!result.ok) return { ok: false as const, error: result.error }
-        loaded.push(result.line)
+        loaded[index] = result.line
       }
 
       const totals = computeInvoiceTotals({
@@ -169,6 +181,7 @@ export async function createInvoice(admin: Admin, rawInput: unknown): Promise<Bi
         received: input.received,
         taxEnabled: settings.taxEnabled,
       })
+      if (totals.balancePaise > 0 && !input.customerId) return { ok: false as const, error: 'उधार के लिए ग्राहक चुनें — या पूरा पैसा जमा करें' }
 
       const today = istToday()
       const yy = today.slice(2, 4)
@@ -257,12 +270,30 @@ export async function createInvoice(admin: Admin, rawInput: unknown): Promise<Bi
         { actorType: 'admin', actorId: admin.adminId, action: 'invoice.finalize', entityType: 'invoice', entityId: invoiceId, summary: `Invoice ${invoiceNumber} ₹${fromPaise(totals.totalPaise)}`, metadata: { items: loaded.length, received: fromPaise(totals.receivedPaise) } },
         conn,
       )
+      await execute('DELETE FROM bill_drafts WHERE draft_key = ?', [input.idempotencyKey], conn)
       return { ok: true as const, id: invoiceId, invoiceNumber, duplicate: false, totalPaise: totals.totalPaise }
-    })
+    }))
   } catch (error) {
+    if (isDuplicateKeyError(error)) {
+      // A second tap arrived while the first was still saving: hand back the bill it made.
+      const existing = await queryOne<{ id: number; invoice_number: string; total_amount: string | number }>('SELECT id, invoice_number, total_amount FROM invoices WHERE idempotency_key = ? LIMIT 1', [input.idempotencyKey])
+      if (existing) return { ok: true, id: Number(existing.id), invoiceNumber: existing.invoice_number, duplicate: true, totalPaise: toPaise(existing.total_amount) }
+    }
     if (error instanceof StockRaceError) return { ok: false, error: `स्टॉक एक साथ बिक गया — ${error.productName} का स्टॉक जांचें` }
     console.error('createInvoice failed', error)
     return { ok: false, error: 'बिल नहीं बन सका — फिर कोशिश करें' }
+  }
+}
+
+/** Whole transactions are safe to repeat: nothing was committed when MySQL picked one as the deadlock victim. */
+export async function retryDeadlock<T>(run: () => Promise<T>, attempts = 4): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await run()
+    } catch (error) {
+      if ((error as { code?: string }).code !== 'ER_LOCK_DEADLOCK' || attempt >= attempts) throw error
+      await new Promise((resolve) => setTimeout(resolve, 20 * attempt + Math.random() * 30))
+    }
   }
 }
 
@@ -289,8 +320,11 @@ export async function cancelInvoice(admin: Admin, invoiceId: number, reason: str
       if (!invoice) return { ok: false as const, error: 'बिल नहीं मिला' }
       if (invoice.status === 'cancelled') return { ok: false as const, error: 'यह बिल पहले ही रद्द है' }
 
+      // Goods already taken back through a return are not added to stock a second time.
       const items = await query<{ product_id: number | null; variant_id: number | null; product_name: string; stock_qty: string | number; stock_unit: string }>(
-        'SELECT product_id, variant_id, product_name, stock_qty, stock_unit FROM invoice_items WHERE invoice_id = ?',
+        `SELECT product_id, variant_id, product_name, stock_unit,
+           stock_qty - COALESCE((SELECT SUM(ri.pricing_qty) FROM invoice_return_items ri WHERE ri.invoice_item_id = invoice_items.id), 0) AS stock_qty
+         FROM invoice_items WHERE invoice_id = ? ORDER BY product_id, variant_id`,
         [invoiceId],
         conn,
       )
@@ -306,11 +340,14 @@ export async function cancelInvoice(admin: Admin, invoiceId: number, reason: str
         )
       }
 
-      const received = toPaise(invoice.received_amount)
-      if (received > 0) {
+      // Reverse money in the same method it came in, so the cash and UPI totals both stay true.
+      const paid = await query<{ method: string; amount: string | number }>('SELECT method, SUM(amount) AS amount FROM invoice_payments WHERE invoice_id = ? GROUP BY method', [invoiceId], conn)
+      for (const row of paid) {
+        const amount = toPaise(row.amount)
+        if (amount === 0) continue
         await execute(
           'INSERT INTO invoice_payments (invoice_id, customer_id, amount, method, note, paid_on, created_by_admin_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
-          [invoiceId, invoice.customer_id, -fromPaise(received), 'other', `बिल रद्द — वापसी (${invoice.invoice_number})`, istToday(), admin.adminId],
+          [invoiceId, invoice.customer_id, -fromPaise(amount), row.method, `बिल रद्द — वापसी (${invoice.invoice_number})`, istToday(), admin.adminId],
           conn,
         )
       }
@@ -322,6 +359,155 @@ export async function cancelInvoice(admin: Admin, invoiceId: number, reason: str
     console.error('cancelInvoice failed', error)
     return { ok: false, error: 'बिल रद्द नहीं हो सका — फिर कोशिश करें' }
   }
+}
+
+export const returnInputSchema = z.object({
+  invoiceId: z.coerce.number().int().positive(),
+  idempotencyKey: z.string().trim().min(8).max(80),
+  items: z.array(z.object({ itemId: z.coerce.number().int().positive(), quantity: z.coerce.number().positive('मात्रा 0 से ज़्यादा हो') })).min(1, 'वापस आया सामान चुनें').max(120),
+  reason: z.string().trim().min(2, 'वापसी की वजह चुनें').max(255),
+  refundMethod: z.string().optional(),
+})
+
+/**
+ * Takes goods back against a bill and issues a credit note. The value returned follows the bill's own
+ * discount and tax. It first clears what the customer still owes; only the rest is refunded.
+ * Quantities are in the item's pricing unit.
+ */
+export async function returnInvoiceItems(admin: Admin, rawInput: unknown): Promise<BillingResult<{ id: number; creditNoteNumber: string; totalPaise: number; creditPaise: number; refundPaise: number; duplicate: boolean }>> {
+  const parsed = returnInputSchema.safeParse(rawInput)
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? 'वापसी की जानकारी ठीक नहीं' }
+  const input = parsed.data
+  const method: PaymentMethod = isPaymentMethod(input.refundMethod) ? input.refundMethod : 'cash'
+  if (new Set(input.items.map((i) => i.itemId)).size !== input.items.length) return { ok: false, error: 'एक सामान दो बार चुना गया है' }
+  try {
+    return await retryDeadlock(() => withTransaction(async (conn) => {
+      const invoice = await queryOne<Record<string, unknown>>('SELECT * FROM invoices WHERE id = ? FOR UPDATE', [input.invoiceId], conn)
+      if (!invoice) return { ok: false as const, error: 'बिल नहीं मिला' }
+      const existing = await queryOne<Record<string, unknown>>('SELECT * FROM invoice_returns WHERE idempotency_key = ?', [input.idempotencyKey], conn)
+      if (existing) return { ok: true as const, id: Number(existing.id), creditNoteNumber: String(existing.credit_note_number), totalPaise: toPaise(existing.total_amount as string), creditPaise: toPaise(existing.credit_amount as string), refundPaise: toPaise(existing.refund_amount as string), duplicate: true }
+      if (invoice.status !== 'final') return { ok: false as const, error: 'रद्द बिल पर वापसी नहीं हो सकती' }
+
+      const items = await query<Record<string, unknown>>(
+        `SELECT it.*, COALESCE((SELECT SUM(ri.pricing_qty) FROM invoice_return_items ri WHERE ri.invoice_item_id = it.id), 0) AS returned_qty
+         FROM invoice_items it WHERE it.invoice_id = ? ORDER BY it.product_id, it.variant_id, it.id`,
+        [input.invoiceId],
+        conn,
+      )
+      const wanted = new Map(input.items.map((i) => [i.itemId, roundQuantity(i.quantity)]))
+      for (const id of wanted.keys()) if (!items.some((it) => Number(it.id) === id)) return { ok: false as const, error: 'यह सामान इस बिल में नहीं है' }
+
+      const subtotal = toPaise(invoice.subtotal as string)
+      const discount = toPaise(invoice.discount_amount as string)
+      const alreadyReturned = toPaise(invoice.returned_amount as string)
+      const lines: { item: Record<string, unknown>; qty: number; amount: number }[] = []
+      let everythingBack = true
+      for (const item of items) {
+        const sold = Number(item.pricing_qty)
+        const left = roundQuantity(sold - Number(item.returned_qty))
+        const qty = wanted.get(Number(item.id)) ?? 0
+        if (qty > left + 1e-9) return { ok: false as const, error: `${String(item.product_name)}: सिर्फ ${left} वापस हो सकता है` }
+        if (left - qty > 1e-9) everythingBack = false
+        if (qty <= 0) continue
+        const gross = (toPaise(item.line_amount as string) * qty) / sold
+        const net = subtotal > 0 ? (gross * (subtotal - discount)) / subtotal : 0
+        lines.push({ item, qty, amount: Math.round(net * (1 + (Number(item.tax_rate) || 0) / 100)) })
+      }
+      const remainingValue = toPaise(invoice.total_amount as string) - alreadyReturned
+      let total = Math.min(remainingValue, lines.reduce((sum, l) => sum + l.amount, 0))
+      if (everythingBack && lines.length > 0) {
+        // The last return takes the exact remainder, so rounding never leaves a stray paisa.
+        lines[lines.length - 1].amount += remainingValue - lines.reduce((sum, l) => sum + l.amount, 0)
+        total = remainingValue
+      }
+
+      const balance = toPaise(invoice.balance_amount as string)
+      const credit = Math.min(balance, total)
+      const refund = total - credit
+      const inserted = await execute(
+        'INSERT INTO invoice_returns (credit_note_number, invoice_id, total_amount, credit_amount, refund_amount, refund_method, reason, idempotency_key, created_by_admin_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [`TMP-${input.idempotencyKey}`.slice(0, 40), input.invoiceId, fromPaise(total), fromPaise(credit), fromPaise(refund), refund > 0 ? method : null, input.reason, input.idempotencyKey, admin.adminId],
+        conn,
+      )
+      const returnId = Number(inserted.insertId)
+      const creditNoteNumber = `CN-${istToday().slice(2, 4)}-${String(returnId).padStart(5, '0')}`
+      await execute('UPDATE invoice_returns SET credit_note_number = ? WHERE id = ?', [creditNoteNumber, returnId], conn)
+      for (const { item, qty, amount } of lines) {
+        await execute('INSERT INTO invoice_return_items (return_id, invoice_item_id, pricing_qty, amount) VALUES (?, ?, ?, ?)', [returnId, Number(item.id), qty, fromPaise(amount)], conn)
+        if (!item.product_id) continue
+        if (item.variant_id) await execute('UPDATE product_variants SET stock_qty = stock_qty + ? WHERE id = ?', [qty, item.variant_id], conn)
+        else await execute('UPDATE products SET stock_qty = stock_qty + ? WHERE id = ?', [qty, item.product_id], conn)
+        await execute(
+          "INSERT INTO inventory_movements (product_id, variant_id, movement_type, quantity, unit, reference_type, reference_id, note, created_by_admin_id) VALUES (?, ?, 'sale_return', ?, ?, 'invoice_return', ?, ?, ?)",
+          [item.product_id, item.variant_id ?? null, qty, item.stock_unit, returnId, `वापसी — ${creditNoteNumber}`, admin.adminId],
+          conn,
+        )
+      }
+      if (refund > 0) {
+        await execute(
+          'INSERT INTO invoice_payments (invoice_id, customer_id, amount, method, note, paid_on, created_by_admin_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          [input.invoiceId, invoice.customer_id ?? null, -fromPaise(refund), method, `सामान वापसी — ${creditNoteNumber}`, istToday(), admin.adminId],
+          conn,
+        )
+      }
+      const newBalance = balance - credit
+      await execute(
+        'UPDATE invoices SET returned_amount = returned_amount + ?, balance_amount = ?, received_amount = received_amount - ?, payment_status = ? WHERE id = ?',
+        [fromPaise(total), fromPaise(newBalance), fromPaise(refund), newBalance <= 0 ? 'paid' : toPaise(invoice.received_amount as string) > 0 ? 'partial' : 'credit', input.invoiceId],
+        conn,
+      )
+      await writeAudit({ actorType: 'admin', actorId: admin.adminId, action: 'invoice.return', entityType: 'invoice', entityId: input.invoiceId, summary: `Credit note ${creditNoteNumber} ₹${fromPaise(total)} against ${String(invoice.invoice_number)}: ${input.reason}` }, conn)
+      return { ok: true as const, id: returnId, creditNoteNumber, totalPaise: total, creditPaise: credit, refundPaise: refund, duplicate: false }
+    }))
+  } catch (error) {
+    console.error('returnInvoiceItems failed', error)
+    return { ok: false, error: 'वापसी दर्ज नहीं हो सकी — फिर कोशिश करें' }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Drafts: an unfinished bill. Never touches stock, money or bill numbers.
+// ---------------------------------------------------------------------------
+
+export const draftInputSchema = z.object({
+  draftKey: z.string().trim().min(8).max(80),
+  customerId: z.number().int().positive().nullable().default(null),
+  items: z.array(z.object({ productId: z.number().int().positive(), variantId: z.number().int().positive().nullable(), quantity: z.number().positive().max(10_000_000), unit: unitSchema })).min(1, 'पहले सामान जोड़ें').max(120),
+  discount: z.object({ type: z.enum(['amount', 'percent']), value: z.number().min(0) }).nullable().default(null),
+  received: z.number().min(0).default(0),
+  paymentMethod: z.string().max(20).default('cash'),
+  notes: z.string().max(500).nullable().default(null),
+})
+export type BillDraft = z.infer<typeof draftInputSchema>
+
+export async function saveBillDraft(admin: Admin, rawInput: unknown): Promise<BillingResult<{ draftKey: string }>> {
+  const parsed = draftInputSchema.safeParse(rawInput)
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? 'बिल सेव नहीं हो सका' }
+  const d = parsed.data
+  if (await queryOne('SELECT id FROM invoices WHERE idempotency_key = ?', [d.draftKey])) return { ok: false, error: 'यह बिल पक्का हो चुका है' }
+  const customer = d.customerId ? await queryOne<{ name: string }>('SELECT name FROM customers WHERE id = ?', [d.customerId]) : null
+  await execute(
+    `INSERT INTO bill_drafts (draft_key, customer_id, customer_name, payload_json, item_count, created_by_admin_id) VALUES (?, ?, ?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE customer_id = VALUES(customer_id), customer_name = VALUES(customer_name), payload_json = VALUES(payload_json), item_count = VALUES(item_count)`,
+    [d.draftKey, customer ? d.customerId : null, customer?.name ?? null, JSON.stringify({ ...d, customerId: customer ? d.customerId : null }), d.items.length, admin.adminId],
+  )
+  return { ok: true, draftKey: d.draftKey }
+}
+
+export async function listBillDrafts(): Promise<{ draftKey: string; customerName: string | null; itemCount: number; updatedAt: string }[]> {
+  const rows = await query<Record<string, unknown>>('SELECT draft_key, customer_name, item_count, updated_at FROM bill_drafts ORDER BY updated_at DESC LIMIT 30')
+  return rows.map((r) => ({ draftKey: String(r.draft_key), customerName: (r.customer_name as string | null) ?? null, itemCount: Number(r.item_count), updatedAt: String(r.updated_at) }))
+}
+
+export async function getBillDraft(draftKey: string): Promise<BillDraft | null> {
+  const row = await queryOne<{ payload_json: string }>('SELECT payload_json FROM bill_drafts WHERE draft_key = ?', [draftKey])
+  if (!row) return null
+  const parsed = draftInputSchema.safeParse(JSON.parse(row.payload_json))
+  return parsed.success ? parsed.data : null
+}
+
+export async function deleteBillDraft(draftKey: string) {
+  await execute('DELETE FROM bill_drafts WHERE draft_key = ?', [draftKey])
 }
 
 export interface InvoiceListItem {
@@ -404,6 +590,17 @@ export interface InvoiceItemRow {
   coverageSqft: number | null
   taxRate: number
   lineAmount: number
+  returnedQty: number
+}
+
+export interface InvoiceReturn {
+  id: number
+  creditNoteNumber: string
+  totalAmount: number
+  creditAmount: number
+  refundAmount: number
+  reason: string
+  createdAt: string
 }
 
 export interface InvoiceDetail extends InvoiceListItem {
@@ -418,6 +615,8 @@ export interface InvoiceDetail extends InvoiceListItem {
   cancelledAt: string | null
   source: string
   sourceProjectId: number | null
+  returnedAmount: number
+  returns: InvoiceReturn[]
   items: InvoiceItemRow[]
   payments: { id: number; amount: number; method: string; note: string | null; paidOn: string }[]
 }
@@ -426,7 +625,11 @@ export async function getInvoice(id: number): Promise<InvoiceDetail | null> {
   const rows = await query<Record<string, unknown>>('SELECT * FROM invoices WHERE id = ? LIMIT 1', [id])
   const r = rows[0]
   if (!r) return null
-  const items = await query<Record<string, unknown>>('SELECT * FROM invoice_items WHERE invoice_id = ? ORDER BY id', [id])
+  const items = await query<Record<string, unknown>>(
+    'SELECT it.*, COALESCE((SELECT SUM(ri.pricing_qty) FROM invoice_return_items ri WHERE ri.invoice_item_id = it.id), 0) AS returned_qty FROM invoice_items it WHERE it.invoice_id = ? ORDER BY it.id',
+    [id],
+  )
+  const returns = await query<Record<string, unknown>>('SELECT * FROM invoice_returns WHERE invoice_id = ? ORDER BY id', [id])
   const payments = await query<Record<string, unknown>>('SELECT id, amount, method, note, paid_on FROM invoice_payments WHERE invoice_id = ? ORDER BY id', [id])
   return {
     id: Number(r.id),
@@ -452,6 +655,16 @@ export async function getInvoice(id: number): Promise<InvoiceDetail | null> {
     cancelledAt: (r.cancelled_at as string | null) ?? null,
     source: String(r.source),
     sourceProjectId: r.source_project_id == null ? null : Number(r.source_project_id),
+    returnedAmount: Number(r.returned_amount) || 0,
+    returns: returns.map((x) => ({
+      id: Number(x.id),
+      creditNoteNumber: String(x.credit_note_number),
+      totalAmount: Number(x.total_amount) || 0,
+      creditAmount: Number(x.credit_amount) || 0,
+      refundAmount: Number(x.refund_amount) || 0,
+      reason: String(x.reason),
+      createdAt: String(x.created_at),
+    })),
     items: items.map((it) => ({
       id: Number(it.id),
       productId: it.product_id == null ? null : Number(it.product_id),
@@ -470,6 +683,7 @@ export async function getInvoice(id: number): Promise<InvoiceDetail | null> {
       coverageSqft: it.coverage_sqft == null ? null : Number(it.coverage_sqft),
       taxRate: Number(it.tax_rate) || 0,
       lineAmount: Number(it.line_amount) || 0,
+      returnedQty: Number(it.returned_qty) || 0,
     })),
     payments: payments.map((p) => ({
       id: Number(p.id),

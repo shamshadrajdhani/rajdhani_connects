@@ -128,7 +128,12 @@ async function runMigrations() {
   await getPool().query(SALE_RETURNS_DDL)
   await getPool().query(CONTRACTOR_PHOTOS_DDL)
   await runAdminOwnershipMigrations()
-  await runRetailMigrations(getPool())
+  try {
+    await runRetailMigrations(getPool())
+  } catch (error) {
+    // The shop module must never take the live contractor app down with it.
+    console.error('Retail migrations failed; contractor app continues without them', error)
+  }
   await runCatalogueSeeds(getPool())
 }
 

@@ -187,6 +187,73 @@ export const RETAIL_TABLES_DDL: string[] = [
     updated_at    DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (setting_key)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS product_images (
+    id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    product_id    BIGINT UNSIGNED NOT NULL,
+    image_url     VARCHAR(500)    NOT NULL,
+    display_order INT             NOT NULL DEFAULT 0,
+    created_at    DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_product_images (product_id, display_order),
+    CONSTRAINT fk_product_images_product FOREIGN KEY (product_id) REFERENCES products (id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS bill_drafts (
+    id                  BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    draft_key           VARCHAR(80)     NOT NULL,
+    customer_id         BIGINT UNSIGNED NULL,
+    customer_name       VARCHAR(120)    NULL,
+    payload_json        LONGTEXT        NOT NULL,
+    item_count          INT UNSIGNED    NOT NULL DEFAULT 0,
+    created_by_admin_id BIGINT UNSIGNED NULL,
+    updated_at          DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_bill_drafts_key (draft_key),
+    CONSTRAINT fk_bill_drafts_customer FOREIGN KEY (customer_id) REFERENCES customers (id) ON DELETE SET NULL,
+    CONSTRAINT fk_bill_drafts_admin FOREIGN KEY (created_by_admin_id) REFERENCES admins (id) ON DELETE SET NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS invoice_returns (
+    id                  BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    credit_note_number  VARCHAR(40)     NOT NULL,
+    invoice_id          BIGINT UNSIGNED NOT NULL,
+    total_amount        DECIMAL(14,2)   NOT NULL,
+    credit_amount       DECIMAL(14,2)   NOT NULL DEFAULT 0,
+    refund_amount       DECIMAL(14,2)   NOT NULL DEFAULT 0,
+    refund_method       VARCHAR(20)     NULL,
+    reason              VARCHAR(255)    NOT NULL,
+    idempotency_key     VARCHAR(80)     NOT NULL,
+    created_by_admin_id BIGINT UNSIGNED NULL,
+    created_at          DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_returns_number (credit_note_number),
+    UNIQUE KEY uq_returns_idempotency (idempotency_key),
+    KEY idx_returns_invoice (invoice_id),
+    KEY idx_returns_created (created_at),
+    CONSTRAINT fk_returns_invoice FOREIGN KEY (invoice_id) REFERENCES invoices (id) ON DELETE CASCADE,
+    CONSTRAINT fk_returns_admin FOREIGN KEY (created_by_admin_id) REFERENCES admins (id) ON DELETE SET NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS invoice_return_items (
+    id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    return_id       BIGINT UNSIGNED NOT NULL,
+    invoice_item_id BIGINT UNSIGNED NOT NULL,
+    pricing_qty     DECIMAL(14,3)   NOT NULL,
+    amount          DECIMAL(14,2)   NOT NULL,
+    PRIMARY KEY (id),
+    KEY idx_return_items_return (return_id),
+    KEY idx_return_items_item (invoice_item_id),
+    CONSTRAINT fk_return_items_return FOREIGN KEY (return_id) REFERENCES invoice_returns (id) ON DELETE CASCADE,
+    CONSTRAINT fk_return_items_item FOREIGN KEY (invoice_item_id) REFERENCES invoice_items (id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+]
+
+// Columns on the retail tables themselves, for databases that already ran an earlier build of this module.
+const RETAIL_COLUMNS: { table: string; column: string; ddl: string }[] = [
+  { table: 'invoices', column: 'returned_amount', ddl: 'ALTER TABLE invoices ADD COLUMN returned_amount DECIMAL(14,2) NOT NULL DEFAULT 0 AFTER balance_amount' },
+  { table: 'invoice_payments', column: 'idempotency_key', ddl: 'ALTER TABLE invoice_payments ADD COLUMN idempotency_key VARCHAR(80) NULL, ADD UNIQUE KEY uq_payments_idempotency (idempotency_key)' },
+  { table: 'inventory_movements', column: 'idempotency_key', ddl: 'ALTER TABLE inventory_movements ADD COLUMN idempotency_key VARCHAR(80) NULL, ADD UNIQUE KEY uq_movements_idempotency (idempotency_key)' },
 ]
 
 // Additive columns on the existing catalogue tables (all have defaults, so existing rows stay valid).
@@ -217,13 +284,22 @@ async function hasColumn(pool: Pool, table: string, column: string): Promise<boo
   return rows.length > 0
 }
 
-export async function runRetailMigrations(pool: Pool) {
-  for (const { table, column, ddl } of ADDITIVE_COLUMNS) {
-    if (!(await hasColumn(pool, table, column))) {
+async function addMissingColumns(pool: Pool, columns: typeof ADDITIVE_COLUMNS) {
+  for (const { table, column, ddl } of columns) {
+    if (await hasColumn(pool, table, column)) continue
+    try {
       await pool.query(ddl)
+    } catch (error) {
+      // Two server processes can start together; the other one has just added this column.
+      if ((error as { code?: string }).code !== 'ER_DUP_FIELDNAME') throw error
     }
   }
+}
+
+export async function runRetailMigrations(pool: Pool) {
+  await addMissingColumns(pool, ADDITIVE_COLUMNS)
   for (const ddl of RETAIL_TABLES_DDL) {
     await pool.query(ddl)
   }
+  await addMissingColumns(pool, RETAIL_COLUMNS)
 }
