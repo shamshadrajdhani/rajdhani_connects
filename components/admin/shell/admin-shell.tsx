@@ -4,9 +4,11 @@ import { useEffect, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import {
-  Bell, BookOpen, ChevronDown, ClipboardList, Crown, Gift, HardHat, LayoutDashboard, LogOut, Menu, PackageCheck, PanelLeftClose, PanelLeftOpen, Search,
-  ShoppingCart, Smartphone, Trophy, UserCog, UserRound,
+  BarChart3, Bell, BookOpen, Calculator, ChevronDown, ClipboardList, Crown, Gift, HardHat, House, LayoutDashboard, LogOut, Menu, Package, PackageCheck, PanelLeftClose, PanelLeftOpen, ScrollText, Search,
+  Settings2, ShoppingCart, Smartphone, Trophy, UserCog, UserRound, Users, Volume2, Wallet, Warehouse,
 } from 'lucide-react'
+import { adminHelpFor } from '@/lib/admin-help'
+import { speakHindi } from '@/lib/voice/use-speech'
 import { Toaster } from '@/components/ui/sonner'
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -119,8 +121,18 @@ function Sidebar({ alerts, collapsed, onExpand, onNavigate }: { alerts: Alerts; 
   const pathname = usePathname()
   return (
     <nav aria-label="Admin modules" className={cn('flex h-full flex-col gap-1 overflow-y-auto pb-4 pt-2 [scrollbar-width:thin]', collapsed ? 'px-3' : 'px-4')}>
-      <p className={cn('px-3 pb-1 pt-2 text-[11px] font-bold uppercase tracking-[0.14em] text-lux-muted', collapsed && 'sr-only')}>Main</p>
-      <NavLink href="/admin/dashboard" icon={LayoutDashboard} label="Dashboard" active={isUnder(pathname, '/admin/dashboard')} collapsed={collapsed} onNavigate={onNavigate} />
+      <p className={cn('px-3 pb-1 pt-2 text-[11px] font-bold uppercase tracking-[0.14em] text-lux-muted', collapsed && 'sr-only')}>दुकान</p>
+      <NavLink href="/admin/dashboard" icon={LayoutDashboard} label="डैशबोर्ड" active={isUnder(pathname, '/admin/dashboard')} collapsed={collapsed} onNavigate={onNavigate} />
+      <NavLink href="/admin/billing" icon={Calculator} label="नया बिल" active={isUnder(pathname, '/admin/billing')} collapsed={collapsed} onNavigate={onNavigate} />
+      <NavLink href="/admin/bills" icon={ScrollText} label="पुराने बिल" active={isUnder(pathname, '/admin/bills')} collapsed={collapsed} onNavigate={onNavigate} />
+      <NavLink href="/admin/products" icon={Package} label="सामान" active={isUnder(pathname, '/admin/products')} collapsed={collapsed} onNavigate={onNavigate} />
+      <NavLink href="/admin/estimator" icon={House} label="मकान का हिसाब" active={isUnder(pathname, '/admin/estimator')} collapsed={collapsed} onNavigate={onNavigate} />
+      <NavLink href="/admin/inventory" icon={Warehouse} label="स्टॉक" active={isUnder(pathname, '/admin/inventory')} collapsed={collapsed} onNavigate={onNavigate} />
+      <NavLink href="/admin/customers" icon={Users} label="ग्राहक" active={isUnder(pathname, '/admin/customers')} collapsed={collapsed} onNavigate={onNavigate} />
+      <NavLink href="/admin/accounts" icon={Wallet} label="पैसे का हिसाब" active={isUnder(pathname, '/admin/accounts')} collapsed={collapsed} onNavigate={onNavigate} />
+      <NavLink href="/admin/reports" icon={BarChart3} label="रिपोर्ट" active={isUnder(pathname, '/admin/reports')} collapsed={collapsed} onNavigate={onNavigate} />
+      <NavLink href="/admin/settings" icon={Settings2} label="सेटिंग" active={isUnder(pathname, '/admin/settings')} collapsed={collapsed} onNavigate={onNavigate} />
+      <p className={cn('px-3 pb-1 pt-3 text-[11px] font-bold uppercase tracking-[0.14em] text-lux-muted', collapsed && 'sr-only')}>Main</p>
       <RewardsGroup alerts={alerts} collapsed={collapsed} onExpandSidebar={onExpand} onNavigate={onNavigate} />
       <NavLink href="/admin/contractors" icon={HardHat} label="Contractor" active={isUnder(pathname, '/admin/contractors')} collapsed={collapsed} onNavigate={onNavigate} />
 
@@ -186,6 +198,7 @@ export function AdminShell({
   useIosStatusBarFix()
   const [open, setOpen] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
+  const help = adminHelpFor(usePathname())
 
   useEffect(() => {
     setCollapsed(window.localStorage.getItem(COLLAPSE_KEY) === '1')
@@ -253,6 +266,11 @@ export function AdminShell({
           </form>
 
           <div className="ml-auto flex shrink-0 items-center gap-2">
+            {help ? (
+              <button type="button" onClick={() => speakHindi(help)} aria-label="यह पेज क्या है, सुनें" className="flex size-12 items-center justify-center rounded-full bg-lux-gold-bright text-lux-ink">
+                <Volume2 className="size-6" aria-hidden="true" />
+              </button>
+            ) : null}
             <Link
               href="/admin/contractors"
               className="flex size-11 items-center justify-center rounded-full border border-lux-line bg-lux-card md:hidden"

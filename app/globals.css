@@ -269,3 +269,38 @@ font[style] {
   background: none !important;
   box-shadow: none !important;
 }
+
+@keyframes rc-voice {
+  0%, 100% { height: 8px; }
+  50% { height: 22px; }
+}
+.rc-voice-bar {
+  height: 8px;
+  animation: rc-voice 900ms ease-in-out infinite;
+}
+
+/* Printing shows only the invoice sheet. Pages without one, contractor pages included, print as before. */
+@media print {
+  body:has(.print-area) {
+    background: #ffffff !important;
+  }
+  body:has(.print-area) * {
+    visibility: hidden;
+  }
+  body:has(.print-area) .print-area,
+  body:has(.print-area) .print-area * {
+    visibility: visible;
+  }
+  .print-area {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+  }
+}
