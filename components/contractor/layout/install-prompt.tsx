@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { EllipsisVertical, Menu, PlusSquare, Share, X } from 'lucide-react'
 import { toast } from 'sonner'
+import { usePathname } from 'next/navigation'
 import { useContractor } from '@/components/contractor/contractor-store'
 import { cn } from '@/lib/utils'
 import { BrandLogo } from './brand-logo'
@@ -102,12 +103,14 @@ function snoozed(key: string) {
 /** Contractor app popup (shown above the bottom tab bar). */
 export function InstallPrompt() {
   const { content } = useContractor()
+  const pathname=usePathname()
   return (
     <InstallPromptCard
       appName={content.brandName}
       logoUrl={content.logoUrl}
       description="Open your rewards in one tap from the home screen, like an app."
       storageKey="rc_install_dismissed_until"
+      className={pathname==='/contractor/visualizer'?'hidden':undefined}
     />
   )
 }

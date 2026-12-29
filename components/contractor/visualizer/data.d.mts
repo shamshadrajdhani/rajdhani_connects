@@ -1,0 +1,11 @@
+export type Surface = 'floor'|'back'|'left'|'right'|'front'|'ceiling';
+export type Room = {id:string;label:string;width:number;depth:number;height:number;kind:string;shape?:string;level?:number;planX?:number;planZ?:number;furnX?:number;furnZ?:number;furnAngle?:number;slot?:number;door?:number;window?:number;doorPos?:number;windowPos?:number;steps?:boolean;x:number;z:number};
+export type Finish = {accent?:string;zone?:string;face?:string;mode:'paint'|'tile';productId:string;color:string;layout:'straight'|'staggered'|'diagonal'|'herringbone'|'checker'|'bookmatch'|'basket'|'chevron';rotation:number;grout:string;groutMm:number;gloss:number};
+export type Designs = Record<string, Partial<Record<Surface,Finish>>>;
+export const FT:number;
+export const ROOMS:Room[];
+export const SURFACES:{id:Surface;label:string}[];
+export const DEFAULT_FINISH:Finish;
+export function finishFor(surface:Surface,value?:Partial<Finish>):Finish;
+export function surfaceSize(room:Room,surface:Surface):[number,number];
+export function estimateTiles(room:Room,surface:Surface,tileWidth:number,tileHeight:number,waste:number,perBox:number,deduction?:number):{area:number;tiles:number;boxes:number;waste:number;perBox:number}|null;

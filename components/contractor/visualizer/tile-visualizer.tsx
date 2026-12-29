@@ -6,9 +6,11 @@ import type { Product } from '@/lib/types'
 import { useCart } from '@/components/contractor/cart/cart-store'
 import { cn } from '@/lib/utils'
 import { drawWarped, orderCorners, pointInQuad, quadAspect, type Pt, type Quad } from './warp'
-
+import { detectSurface } from './surface-detect.mjs'
+import { isolate } from './mask.mjs'
 interface Area {
   id: number
+  mask?:HTMLCanvasElement
   /** Corners in photo pixels; 4 once placed (TL, TR, BR, BL). */
   points: Pt[]
   productId: string
@@ -36,6 +38,47 @@ function loadImage(src: string) {
     img.onerror = reject
     img.src = src
   })
+}
+
+/** Suggest a simple wall/floor boundary using local image gradients; this is an editable
+ * geometric suggestion, not semantic recognition. Furniture, multiple planes and weak edges
+ * can make it ambiguous, so no region is applied unless an edge has broad support. */
+function suggestPlane(photo: HTMLCanvasElement, target: 'floor' | 'wall'): Quad | null {
+  const w = Math.min(240, photo.width)
+  const h = Math.max(1, Math.round(photo.height * w / photo.width))
+  if (h < 24 || w < 24) return null
+  const c = document.createElement('canvas')
+  c.width = w; c.height = h
+  const ctx = c.getContext('2d', { willReadFrequently: true })
+  if (!ctx) return null
+  ctx.drawImage(photo, 0, 0, w, h)
+  const pixels = ctx.getImageData(0, 0, w, h).data
+  const light = (x: number, y: number) => {
+    const i = (Math.max(0, Math.min(h - 1, y)) * w + Math.max(0, Math.min(w - 1, x))) * 4
+    return pixels[i] * .299 + pixels[i + 1] * .587 + pixels[i + 2] * .114
+  }
+  let best = { score: 0, support: 0, mid: 0, slope: 0 }
+  for (let mid = Math.floor(h * .32); mid <= h * .80; mid += 2) {
+    for (let tilt = -0.3; tilt <= .301; tilt += .06) {
+      const slope = tilt * h / w
+      let score = 0, count = 0, support = 0
+      for (let x = 5; x < w - 5; x += 3) {
+        const y = Math.round(mid + slope * (x - w / 2))
+        if (y < 3 || y >= h - 3) continue
+        const edge = Math.max(Math.abs(light(x,y+2)-light(x,y-2)), .8*Math.abs(light(x,y+3)-light(x,y)))
+        score += Math.min(70, edge); count++
+        if (edge > 15) support++
+      }
+      if (!count || support/count < .48) continue
+      const weighted = score/count * (1 - .35*Math.abs(mid/h-.60))
+      if (weighted > best.score) best = { score: weighted, support: support/count, mid, slope }
+    }
+  }
+  if (best.score < 20 || best.support < .48) return null
+  const W = photo.width, H = photo.height
+  const a = Math.max(.14, Math.min(.88,(best.mid - best.slope*w/2)/h))*H
+  const b = Math.max(.14, Math.min(.88,(best.mid + best.slope*w/2)/h))*H
+  return target === 'floor' ? [{x:0,y:a},{x:W,y:b},{x:W,y:H},{x:0,y:H}] : [{x:0,y:0},{x:W,y:0},{x:W,y:b},{x:0,y:a}]
 }
 
 /**
@@ -68,8 +111,45 @@ export function TileVisualizer({ products }: { products: Product[] }) {
   const [lighting, setLighting] = useState(0.55)
   const [texturesReady, setTexturesReady] = useState(0)
   const [busy, setBusy] = useState(false)
+  const [photoNotice, setPhotoNotice] = useState('')
+  const [photoError, setPhotoError] = useState('')
   const [added, setAdded] = useState(false)
-
+  const [tool,setTool]=useState('Corners'),[split,setSplit]=useState(0),[tolerance,setTolerance]=useState(40),[brush,setBrush]=useState(24)
+  const workerRef=useRef<Worker|null>(null)
+  const workerMode=useRef<"semantic"|"prompt"|null>(null)
+  const [smartBusy,setSmartBusy]=useState(false)
+  useEffect(()=>()=>workerRef.current?.terminate(),[])
+  async function smart(photo:HTMLCanvasElement,p:Pt,area:Area,prior?:number[][],target?:'wall'|'floor'|'ceiling'){
+    if(smartBusy)return
+    setSmartBusy(true)
+    try{
+      const mode=target?'semantic':'prompt'
+      if(workerMode.current!==mode){workerRef.current?.terminate();workerRef.current=null;workerMode.current=mode}
+      const worker=workerRef.current??(workerRef.current=new Worker('/studio/surface-worker.mjs',{type:'module'}))
+      const c=document.createElement('canvas'),scale=Math.min(1,1024/Math.max(photo.width,photo.height))
+      c.width=Math.round(photo.width*scale);c.height=Math.round(photo.height*scale)
+      const ctx=c.getContext('2d')!;ctx.drawImage(photo,0,0,c.width,c.height)
+      const rgba=ctx.getImageData(0,0,c.width,c.height).data
+      const res=await new Promise<{alpha:Uint8ClampedArray;width:number;height:number;semantic?:boolean;bounds?:[number,number]}>((resolve,reject)=>{
+        const timer=setTimeout(()=>{worker.terminate();workerRef.current=null;reject(Error('timeout'))},180000)
+        worker.onmessage=({data})=>{if(data.status){setPhotoNotice(data.status);return}clearTimeout(timer);data.error?reject(Error(data.error)):resolve(data)}
+        worker.onerror=()=>{clearTimeout(timer);worker.terminate();workerRef.current=null;reject(Error('worker'))}
+        worker.postMessage({id:1,rgba,width:c.width,height:c.height,x:p.x*c.width/photo.width,y:p.y*c.height/photo.height,prior,target},[rgba.buffer])
+      })
+      if(photoRef.current!==photo)return
+      ctx.putImageData(new ImageData(res.alpha,res.width,res.height),0,0)
+      const mask=document.createElement('canvas');mask.width=photo.width;mask.height=photo.height;mask.getContext('2d')!.drawImage(c,0,0,mask.width,mask.height)
+      let points=area.points.length===4?area.points:[{x:0,y:0},{x:photo.width,y:0},{x:photo.width,y:photo.height},{x:0,y:photo.height}]
+      if(res.semantic&&res.bounds){
+        const [top,bottom]=res.bounds.map(y=>y*photo.height)
+        points=[{x:0,y:Math.min(points[0].y,top)},{x:photo.width,y:Math.min(points[1].y,top)},{x:photo.width,y:Math.max(points[2].y,bottom)},{x:0,y:Math.max(points[3].y,bottom)}]
+      }
+      setAreas(old=>old.map(a=>a.id===area.id?{...a,mask,points}:a));setTool('Corners');setPhotoNotice(res.semantic?'Surface classified on-device. Review perspective and refine edges if needed.':'Smart mask ready. Adjust corners or use Protect/Restore.')
+    }catch{setPhotoNotice(target?'Surface not confidently detected. Tap Smart or use manual corners.':'Smart selection unavailable. Use colour selection or manual corners.')}
+    finally{setSmartBusy(false)}
+  }
+  const stroke=useRef<{id:number;point:Pt;mask:HTMLCanvasElement}|null>(null)
+  const layer=useRef<HTMLCanvasElement|null>(null)
   const active = areas.find((a) => a.id === activeId) ?? null
   const placing = active !== null && active.points.length < 4
   const productById = useMemo(() => new Map(products.map((p) => [p.id, p])), [products])
@@ -101,10 +181,11 @@ export function TileVisualizer({ products }: { products: Product[] }) {
   async function onPhoto(file: File | undefined) {
     if (!file) return
     setBusy(true)
+    setPhotoError('')
+    setPhotoNotice('')
+    const url = URL.createObjectURL(file)
     try {
-      const url = URL.createObjectURL(file)
       const img = await loadImage(url)
-      URL.revokeObjectURL(url)
       const scale = Math.min(1, MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight))
       const w = Math.round(img.naturalWidth * scale)
       const h = Math.round(img.naturalHeight * scale)
@@ -113,6 +194,7 @@ export function TileVisualizer({ products }: { products: Product[] }) {
       photo.height = h
       photo.getContext('2d')!.drawImage(img, 0, 0, w, h)
       photoRef.current = photo
+      setSplit(0);setTool('Corners');layer.current=null
 
       // Brightness-only copy of the photo, normalised so mid-grey walls become near white.
       // Multiplying it over the tiles keeps the room's shadows and light without tinting them.
@@ -138,7 +220,10 @@ export function TileVisualizer({ products }: { products: Product[] }) {
       setActiveId(first.id)
       setPhotoSize({ w, h })
       setAdded(false)
+    } catch {
+      setPhotoError('Could not open this image. Please choose a supported JPEG, PNG or WebP photo.')
     } finally {
+      URL.revokeObjectURL(url)
       setBusy(false)
     }
   }
@@ -195,20 +280,25 @@ export function TileVisualizer({ products }: { products: Product[] }) {
         const quad = area.points as Quad
         const pattern = buildPattern(area, quad)
         if (!pattern) continue
-        drawWarped(ctx, pattern, pattern.width, pattern.height, quad, 14)
+        const dest=ctx
+        if(area.mask&&!layer.current){layer.current=document.createElement('canvas');layer.current.width=photo.width;layer.current.height=photo.height}
+        const target=area.mask?layer.current!.getContext('2d')!:dest
+        if(area.mask)target.clearRect(0,0,photo.width,photo.height)
+        drawWarped(target, pattern, pattern.width, pattern.height, quad, 14)
         if (shadingRef.current && lighting > 0) {
-          ctx.save()
-          ctx.beginPath()
-          quad.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)))
-          ctx.closePath()
-          ctx.clip()
-          ctx.globalCompositeOperation = 'multiply'
-          ctx.globalAlpha = lighting
-          ctx.drawImage(shadingRef.current, 0, 0)
-          ctx.restore()
+          target.save()
+          target.beginPath()
+          quad.forEach((p, i) => (i ? target.lineTo(p.x, p.y) : target.moveTo(p.x, p.y)))
+          target.closePath()
+          target.clip()
+          target.globalCompositeOperation = 'multiply'
+          target.globalAlpha = lighting
+          target.drawImage(shadingRef.current, 0, 0)
+          target.restore()
         }
+        if(area.mask){target.save();target.globalCompositeOperation='destination-in';target.drawImage(area.mask,0,0);target.restore();dest.drawImage(layer.current!,0,0)}
       }
-
+      if(withOverlay&&split){ctx.save();ctx.beginPath();ctx.rect(0,0,photo.width*split/100,photo.height);ctx.clip();ctx.drawImage(photo,0,0);ctx.restore()}
       if (!withOverlay) return
       const r = Math.max(8, photo.width / 70) / Math.sqrt(view.scale)
       for (const area of areas) {
@@ -236,7 +326,7 @@ export function TileVisualizer({ products }: { products: Product[] }) {
         }
       }
     },
-    [areas, activeId, lighting, buildPattern, view.scale],
+    [split,areas, activeId, lighting, buildPattern, view.scale],
   )
 
   useEffect(() => {
@@ -312,9 +402,30 @@ export function TileVisualizer({ products }: { products: Product[] }) {
     return { x: clientX - parent.left - canvas.offsetLeft, y: clientY - parent.top - canvas.offsetTop }
   }
 
+  function paintMask(mask:HTMLCanvasElement,p:Pt,q:Pt){
+    const c=mask.getContext('2d')!
+    c.save();c.globalCompositeOperation=tool==='Protect'?'destination-out':'source-over'
+    c.lineCap='round';c.lineWidth=brush*2;c.beginPath();c.moveTo(p.x,p.y);c.lineTo(q.x+.01,q.y);c.stroke();c.restore()
+    update({mask})
+  }
   function onPointerDown(e: React.PointerEvent<HTMLDivElement>) {
     if (!photoRef.current) return
     e.currentTarget.setPointerCapture(e.pointerId)
+    if(tool!=='Corners'&&active){
+      const photo=photoRef.current,w=photo.width,h=photo.height
+      const p=toPhoto(e.clientX,e.clientY)
+      if(tool==='Smart'){void smart(photo,p,active);return}
+      if(placing&&tool!=='Auto'){setTool('Corners');return}
+      const mask=active.mask??document.createElement('canvas')
+      if(!active.mask){mask.width=w;mask.height=h;mask.getContext('2d')!.fillRect(0,0,w,h)}
+      if(tool==='Auto'){
+        const pixels=photo.getContext('2d')!.getImageData(0,0,w,h)
+        pixels.data.set(isolate(pixels.data,w,h,p.x,p.y,tolerance));mask.getContext('2d')!.putImageData(pixels,0,0)
+        const points=active.points.length===4?active.points:[{x:0,y:0},{x:w,y:0},{x:w,y:h},{x:0,y:h}]
+        update({mask,points});setTool('Corners');setPhotoNotice('Similar connected colours selected. Adjust perspective using corners. Protect furniture or restore missed patches.')
+      }else {stroke.current={id:e.pointerId,point:p,mask};paintMask(mask,p,p)}
+      return
+    }
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
 
     if (pointers.current.size === 2) {
@@ -342,6 +453,8 @@ export function TileVisualizer({ products }: { products: Product[] }) {
   }
 
   function onPointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    const line=stroke.current
+    if(line&&line.id===e.pointerId){const q=toPhoto(e.clientX,e.clientY);paintMask(line.mask,line.point,q);line.point=q;return}
     if (!pointers.current.has(e.pointerId)) return
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
     const g = gesture.current
@@ -369,6 +482,7 @@ export function TileVisualizer({ products }: { products: Product[] }) {
   }
 
   function onPointerUp(e: React.PointerEvent<HTMLDivElement>) {
+    if(stroke.current?.id===e.pointerId){stroke.current=null;return}
     pointers.current.delete(e.pointerId)
     const g = gesture.current
     if (g?.kind === 'tap' && !g.moved && pointers.current.size === 0) handleTap(g.photo)
@@ -417,7 +531,39 @@ export function TileVisualizer({ products }: { products: Product[] }) {
 
   const update = (patch: Partial<Area>) => active && setAreas((all) => all.map((a) => (a.id === active.id ? { ...a, ...patch } : a)))
 
+  async function automatic(target:'wall'|'floor'|'ceiling'){
+    const photo=photoRef.current;if(!photo||smartBusy)return
+    const c=document.createElement('canvas');c.width=Math.min(240,photo.width);c.height=Math.round(photo.height*c.width/photo.width)
+    const ctx=c.getContext('2d')!;ctx.drawImage(photo,0,0,c.width,c.height)
+    const result=detectSurface(ctx.getImageData(0,0,c.width,c.height).data,c.width,c.height,target)
+    const plane=result?.points??[[0,0],[1,0],[1,1],[0,1]]
+    const points=plane.map(([x,y])=>({x:x*photo.width,y:y*photo.height}))
+    const area={...(active??newArea()),points,mask:undefined}
+    const pending={...area,points:[]}
+    setAreas(all=>active?all.map(a=>a.id===active.id?pending:a):[...all,pending]);setActiveId(area.id);setSplit(0);setTool('Corners')
+    setPhotoNotice('Detecting '+target+' locally; review the result.')
+    await smart(photo,{x:(result?.seed.x??.5)*photo.width,y:(result?.seed.y??.5)*photo.height},area,result?.points,target)
+  }
+  function suggest(target: 'floor' | 'wall') {
+    if (!photoRef.current) return
+    const points = suggestPlane(photoRef.current, target)
+    if (!points) {
+      setPhotoNotice('No clear boundary found. Tap four corners manually for an accurate preview.')
+      return
+    }
+    setTool('Corners');setSplit(0)
+    if (active) update({ points,mask:undefined })
+    else {
+      const area = { ...newArea(), points }
+      setAreas(all => [...all, area])
+      setActiveId(area.id)
+    }
+    setPhotoNotice('Suggested area applied. Drag the four handles to correct it, especially near furniture and corners.')
+    setAdded(false)
+  }
+
   function addArea() {
+    setTool('Corners');setSplit(0)
     const area = newArea(active?.productId)
     setAreas((all) => [...all, area])
     setActiveId(area.id)
@@ -467,8 +613,9 @@ export function TileVisualizer({ products }: { products: Product[] }) {
 
   return (
     <main className="flex flex-col gap-3 p-4">
-      <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => onPhoto(e.target.files?.[0])} />
+      <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => { void onPhoto(e.target.files?.[0]); e.currentTarget.value = '' }} />
 
+      {photoError && <p role="alert" className="rounded-lg bg-red-50 p-3 text-xs text-red-800">{photoError}</p>}
       {!photoSize ? (
         <button
           type="button"
@@ -489,6 +636,24 @@ export function TileVisualizer({ products }: { products: Product[] }) {
               ? `Tap the ${['first', 'second', 'third', 'fourth'][active!.points.length]} corner of the wall or floor (${active!.points.length}/4).`
               : 'Drag the white corners to adjust. Tap another area to edit it, or add a new area for a different tile.'}
           </p>
+          <div className="rounded-xl border border-border bg-white p-3">
+            <p className="mb-2 text-xs font-semibold text-ink">Quick area suggestion</p>
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" disabled={smartBusy} onClick={()=>automatic('floor')} className="rounded-lg bg-brand-strong text-white px-2 py-2.5 text-xs font-semibold">Auto floor</button>
+              <button type="button" disabled={smartBusy} onClick={()=>automatic('wall')} className="rounded-lg bg-brand-strong text-white px-2 py-2.5 text-xs font-semibold">Auto wall</button>
+              <button type="button" disabled={smartBusy} onClick={()=>automatic('ceiling')} className="rounded-lg bg-brand-strong text-white px-2 py-2.5 text-xs font-semibold">Auto ceiling</button>
+              <button type="button" onClick={() => suggest('floor')} className="rounded-lg border border-border px-2 py-2.5 text-xs font-semibold text-ink">Suggest floor</button>
+              <button type="button" onClick={() => suggest('wall')} className="rounded-lg border border-border px-2 py-2.5 text-xs font-semibold text-ink">Suggest wall</button>
+            </div>
+            <p className="mt-2 text-[11px] text-ink-muted">Local edge detection works best on a clear single plane. Manual corners are always available.</p>
+            {photoNotice && <p role="status" className="mt-2 text-xs text-ink">{photoNotice}</p>}
+            {active&&<div className="mt-3 flex flex-wrap gap-2 text-xs">
+            {['Corners','Smart','Auto','Protect','Restore'].map(t=><button key={t} disabled={smartBusy||(placing&&['Protect','Restore'].includes(t))} className={'rounded-lg border p-2 '+(tool===t?'bg-brand-strong text-white':'')} onClick={()=>setTool(t)}>{t}</button>)}
+            <button onClick={()=>{update({mask:undefined});setTool('Corners')}}>Clear mask</button>
+            {tool==='Smart'&&<p className="w-full">Tap a surface. First use downloads free model files; your photo is processed on-device. {smartBusy?'Working…':''}</p>}{tool==='Auto'&&<label>Tap the surface. Colour tolerance {tolerance}<input type="range" min="5" max="110" value={tolerance} onChange={e=>setTolerance(+e.target.value)}/></label>}
+            {['Protect','Restore'].includes(tool)&&<label>Brush size <input type="range" min="2" max="90" value={brush} onChange={e=>setBrush(+e.target.value)}/></label>}
+            <label className="flex w-full items-center gap-2">After<input className="flex-1" type="range" value={split} onChange={e=>setSplit(+e.target.value)}/>Before</label></div>}
+          </div>
           <div className={fullscreen ? 'fixed inset-0 z-[70] flex flex-col bg-black' : 'relative'}>
             {fullscreen && (
               <div className="flex items-center gap-2 px-3 pt-[calc(env(safe-area-inset-top)+0.5rem)] pb-2 text-white">
@@ -638,7 +803,7 @@ export function TileVisualizer({ products }: { products: Product[] }) {
                   <input type="checkbox" checked={active.grout} onChange={(e) => update({ grout: e.target.checked })} className="accent-brand" />
                   Grout lines
                 </label>
-                <button type="button" onClick={() => update({ points: [] })} className="inline-flex h-8 items-center gap-1 rounded-full border border-border px-3 text-[12px] font-medium text-ink">
+                <button type="button" onClick={() => {setTool('Corners');update({points:[],mask:undefined})}} className="inline-flex h-8 items-center gap-1 rounded-full border border-border px-3 text-[12px] font-medium text-ink">
                   <RotateCcw className="size-3.5" aria-hidden="true" />
                   Redo corners
                 </button>

@@ -1,3 +1,4 @@
+import { StudioPanel } from '@/components/admin/studio-panel'
 import { listCategories, listProducts, type CategoryRow, type ProductRow } from '@/lib/server/catalogue-admin'
 import { ActionForm } from '@/components/admin/action-form'
 import { FormDialog } from '@/components/admin/form-dialog'
@@ -127,6 +128,7 @@ export async function CatalogueTab() {
         )}
       </Panel>
 
+      <StudioPanel products={products}/>
       <Panel
         title="Products"
         description="Products listed under each category in the contractor app. Active products also appear in the product dropdown when adding sales, reward rules and points."
