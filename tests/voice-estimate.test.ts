@@ -90,7 +90,7 @@ test('voice billing: ambiguous product and ambiguous customer ask for a choice',
   const ambiguous = parseBillingCommand('दस बॉक्स मार्बल जोड़ दो', ctx)
   assert.equal(ambiguous.type, 'choose_product') // two marble products match → ask with pictures
   if (ambiguous.type === 'choose_product') {
-    assert.deepEqual(ambiguous.productIds.sort(), [1, 4])
+    assert.deepEqual(ambiguous.productIds.sort(), ['1', '4'])
     assert.equal(ambiguous.quantity, 10)
     assert.equal(ambiguous.unit, 'box')
   }

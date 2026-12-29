@@ -1,3 +1,4 @@
+import { sellableKey } from '@/lib/retail/estimate'
 import type { CustomerRecord, PricingUnit, RetailProduct } from '@/lib/retail/types'
 import { classifyVoiceTokens, extractNumbers, type ClassifiedTokens, type SpokenNumber } from './numbers'
 import { normalizeVoiceText } from './text'
@@ -171,7 +172,7 @@ export function matchCustomers(query: string, customers: Pick<CustomerRecord, 'i
 export type BillingCommand =
   | { type: 'remove_last'; say: string }
   | { type: 'clear_bill'; say: string }
-  | { type: 'set_quantity'; productId: number | null; quantity: number; unit: PricingUnit | null; say: string }
+  | { type: 'set_quantity'; productId: number | null; variantId: number | null; quantity: number; unit: PricingUnit | null; say: string }
   | { type: 'discount'; amount: number; percent: number; say: string }
   | { type: 'payment'; amount: number; say: string }
   | { type: 'udhar'; say: string }
@@ -179,8 +180,8 @@ export type BillingCommand =
   | { type: 'set_customer'; customerId: number; say: string }
   | { type: 'choose_customer'; customerIds: number[]; say: string }
   | { type: 'new_customer'; name: string; mobile: string | null; say: string }
-  | { type: 'add_item'; productId: number; quantity: number; unit: PricingUnit; say: string; customerId?: number }
-  | { type: 'choose_product'; productIds: number[]; quantity: number | null; unit: PricingUnit | null; dims: [number, number] | null; say: string; customerId?: number }
+  | { type: 'add_item'; productId: number; variantId: number | null; quantity: number; unit: PricingUnit; say: string; customerId?: number }
+  | { type: 'choose_product'; productIds: string[]; quantity: number | null; unit: PricingUnit | null; dims: [number, number] | null; say: string; customerId?: number }
   | { type: 'clarify'; question: string; say: string }
   | { type: 'unknown'; say: string }
 
@@ -277,6 +278,7 @@ export function parseBillingCommand(raw: string, ctx: BillParserContext): Billin
     return {
       type: 'set_quantity',
       productId: match.confident?.id ?? null,
+      variantId: match.confident?.variantId ?? null,
       quantity: qty,
       unit: unitHit?.unit ?? null,
       say: `मात्रा ${qty} ${unitHit ? '' : 'कर दी'}`.trim(),
@@ -317,6 +319,7 @@ export function parseBillingCommand(raw: string, ctx: BillParserContext): Billin
       return {
         type: 'add_item',
         productId: match.confident.id,
+        variantId: match.confident.variantId ?? null,
         quantity: qty,
         unit,
         customerId,
@@ -325,7 +328,7 @@ export function parseBillingCommand(raw: string, ctx: BillParserContext): Billin
     }
     return {
       type: 'choose_product',
-      productIds: match.candidates.map((c) => c.product.id),
+      productIds: match.candidates.map((c) => sellableKey(c.product)),
       quantity: qty,
       unit: unitHit?.unit ?? null,
       dims: dims.feet,
@@ -337,7 +340,7 @@ export function parseBillingCommand(raw: string, ctx: BillParserContext): Billin
   if (!match.confident && match.candidates.length > 0) {
     return {
       type: 'choose_product',
-      productIds: match.candidates.map((c) => c.product.id),
+      productIds: match.candidates.map((c) => sellableKey(c.product)),
       quantity: qty,
       unit: unitHit?.unit ?? null,
       dims: dims.feet,
@@ -370,8 +373,8 @@ export function parseBillingCommand(raw: string, ctx: BillParserContext): Billin
 
 export type ShopCommand =
   | { type: 'navigate'; href: string; say: string }
-  | { type: 'price'; productId: number; say: string }
-  | { type: 'choose_product'; productIds: number[]; say: string }
+  | { type: 'price'; productId: number; variantId: number | null; say: string }
+  | { type: 'choose_product'; productIds: string[]; say: string }
   | { type: 'outstanding'; customerId: number; say: string }
   | { type: 'unknown'; say: string }
 
@@ -400,8 +403,8 @@ export function parseShopCommand(raw: string, ctx: BillParserContext): ShopComma
   if (hasAny(query, ['भाव', 'रेट', 'कीमत', 'price', 'कितने का'])) {
     const productQuery = productQueryFromTokens(tokens, classified, numbers, dims.indices, unitHit, new Set())
     const match = matchProducts(productQuery, ctx.products, dims.dimsMm)
-    if (match.confident) return { type: 'price', productId: match.confident.id, say: `${match.confident.hindiName || match.confident.name} का भाव बताया जा रहा है` }
-    if (match.candidates.length > 0) return { type: 'choose_product', productIds: match.candidates.map((c) => c.product.id), say: 'कौन सा सामान? तस्वीर चुनें' }
+    if (match.confident) return { type: 'price', productId: match.confident.id, variantId: match.confident.variantId ?? null, say: `${match.confident.hindiName || match.confident.name} का भाव बताया जा रहा है` }
+    if (match.candidates.length > 0) return { type: 'choose_product', productIds: match.candidates.map((c) => sellableKey(c.product)), say: 'कौन सा सामान? तस्वीर चुनें' }
     return { type: 'unknown', say: 'कौन सा सामान? नाम फिर से बोलिए' }
   }
 
