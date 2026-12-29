@@ -99,8 +99,8 @@ export function ShopVoice({ products, customers, examples }: { products: RetailP
   const changeProduct = change?.type === 'stock_change' ? products.find((p) => p.id === change.productId && (p.variantId ?? null) === change.variantId) : null
 
   return (
-    <section aria-label="आवाज़ से काम" className="rounded-[28px] border border-lux-line bg-lux-card p-3 sm:p-4">
-      <VoiceButton onTranscript={handle} label="दबाकर बोलिए" hint={examples[0]} />
+    <section id="voice" aria-label="आवाज़ से काम" className="scroll-mt-24 rounded-[28px] border border-lux-line bg-lux-card p-3 sm:p-4">
+      <VoiceButton primary onTranscript={handle} label="दबाकर बोलिए" hint={examples[0]} />
       <div className="no-scrollbar mt-3 flex gap-2 overflow-x-auto pb-0.5" role="group" aria-label="उदाहरण">
         {examples.map((example) => (
           <button key={example} type="button" onClick={() => handle(example)} className="min-h-12 shrink-0 whitespace-nowrap rounded-full border border-lux-line bg-lux-canvas px-4 text-[14px] font-semibold text-lux-ink hover:bg-lux-gold-soft">{example}</button>

@@ -2,51 +2,102 @@
 
 import { useEffect, useState, type ReactNode } from 'react'
 import Link from 'next/link'
-import { usePathname } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
 import {
-  BarChart3, Bell, BookOpen, Calculator, ChevronDown, ClipboardList, Crown, Gift, HardHat, House, LayoutDashboard, LogOut, Menu, Package, PackageCheck, PanelLeftClose, PanelLeftOpen, ScrollText, Search,
-  Settings2, ShoppingCart, Smartphone, Trophy, UserCog, UserRound, Users, Volume2, Wallet, Warehouse,
+  BarChart3, Bell, Calculator, ChevronDown, ClipboardList, Gift, HardHat, House, LayoutDashboard, LogOut, Menu, Mic, MoreHorizontal, Package,
+  PackageCheck, PanelLeftClose, PanelLeftOpen, ScrollText, Search, Settings2, ShoppingCart, Smartphone, Trophy, UserCog, UserRound, Users, Volume2,
+  Wallet, Warehouse, type LucideIcon,
 } from 'lucide-react'
 import { adminHelpFor } from '@/lib/admin-help'
 import { speakHindi } from '@/lib/voice/use-speech'
 import { Toaster } from '@/components/ui/sonner'
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { REWARD_SECTIONS, REWARDS_BASE, rewardHref } from '@/lib/admin-nav'
+import { REWARDS_BASE, rewardHref } from '@/lib/admin-nav'
 import { cn } from '@/lib/utils'
 import { useIosStatusBarFix } from '@/components/shared/ios-status-bar-fix'
 import { BrandLogo } from '@/components/contractor/layout/brand-logo'
 import { InstallPromptCard, SHOW_INSTALL_EVENT } from '@/components/contractor/layout/install-prompt'
 
 const COLLAPSE_KEY = 'rts-admin-sidebar-collapsed'
+const CONTRACTOR_BASE = '/admin/contractors'
 
 type Alerts = { sales: number; redemptions: number; cartRequests: number }
+type NavItem = { href: string; icon: LucideIcon; label: string; hint: string; badge?: number }
 
 const isUnder = (pathname: string, href: string) => pathname === href || pathname.startsWith(`${href}/`)
 
-function NavLink({
-  href, icon: Icon, label, active, badge, small, collapsed, onNavigate,
-}: { href: string; icon: typeof Gift; label: string; active: boolean; badge?: number; small?: boolean; collapsed?: boolean; onNavigate?: () => void }) {
+function navGroups(rewardAlerts: number): { title: string; items: NavItem[] }[] {
+  return [
+    {
+      title: 'रोज़ का काम',
+      items: [
+        { href: '/admin/dashboard', icon: LayoutDashboard, label: 'होम', hint: 'Dashboard' },
+        { href: '/admin/billing', icon: Calculator, label: 'नया बिल', hint: 'Billing' },
+        { href: '/admin/bills', icon: ScrollText, label: 'पुराने बिल', hint: 'Bills' },
+        { href: '/admin/estimator', icon: House, label: 'मकान का हिसाब', hint: 'Estimator' },
+      ],
+    },
+    {
+      title: 'सामान',
+      items: [
+        { href: '/admin/products', icon: Package, label: 'सामान और दाम', hint: 'Products' },
+        { href: '/admin/inventory', icon: Warehouse, label: 'स्टॉक', hint: 'Inventory' },
+      ],
+    },
+    {
+      title: 'पैसा और ग्राहक',
+      items: [
+        { href: '/admin/customers', icon: Users, label: 'ग्राहक', hint: 'Customers' },
+        { href: '/admin/accounts', icon: Wallet, label: 'पैसे का हिसाब', hint: 'Accounts' },
+        { href: '/admin/reports', icon: BarChart3, label: 'रिपोर्ट', hint: 'Reports' },
+      ],
+    },
+    {
+      title: 'ठेकेदार',
+      items: [
+        { href: CONTRACTOR_BASE, icon: HardHat, label: 'ठेकेदार', hint: 'Contractors' },
+        { href: REWARDS_BASE, icon: Trophy, label: 'इनाम', hint: 'Rewards', badge: rewardAlerts || undefined },
+      ],
+    },
+    {
+      title: 'दुकान की सेटिंग',
+      items: [{ href: '/admin/settings', icon: Settings2, label: 'सेटिंग', hint: 'Settings' }],
+    },
+  ]
+}
+
+const BOTTOM_TABS: NavItem[] = [
+  { href: '/admin/dashboard', icon: LayoutDashboard, label: 'होम', hint: 'Home' },
+  { href: '/admin/billing', icon: Calculator, label: 'बिल', hint: 'Billing' },
+  { href: '/admin/products', icon: Package, label: 'सामान', hint: 'Products' },
+  { href: '/admin/accounts', icon: Wallet, label: 'हिसाब', hint: 'Accounts' },
+]
+
+function NavLink({ item, active, collapsed, onNavigate }: { item: NavItem; active: boolean; collapsed?: boolean; onNavigate?: () => void }) {
+  const Icon = item.icon
   return (
     <Link
-      href={href}
+      href={item.href}
       onClick={onNavigate}
       aria-current={active ? 'page' : undefined}
-      title={collapsed ? label : undefined}
+      title={collapsed ? item.label : undefined}
       className={cn(
-        'group relative flex items-center gap-3 rounded-2xl px-3 font-semibold transition-colors',
-        small ? 'min-h-10 text-[14px]' : 'min-h-12 text-[15px]',
+        'group relative flex min-h-12 items-center gap-3 rounded-2xl px-3 font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-rc-accent',
         collapsed && 'justify-center px-0',
-        active ? 'bg-lux-ink text-white' : 'text-lux-ink/80 hover:bg-lux-gold-soft hover:text-lux-ink',
+        active ? 'bg-rc-primary text-white' : 'text-rc-ink hover:bg-rc-accent-soft',
       )}
     >
-      <span className={cn('flex shrink-0 items-center justify-center rounded-xl', small ? 'size-8' : 'size-9', active ? 'bg-white/10 text-lux-gold-bright' : 'bg-lux-canvas text-lux-gold group-hover:bg-white')}>
-        <Icon className={small ? 'size-4' : 'size-[18px]'} aria-hidden="true" />
+      <span className={cn('flex size-9 shrink-0 items-center justify-center rounded-xl', active ? 'bg-white/10 text-rc-accent' : 'bg-rc-bg text-rc-secondary group-hover:bg-rc-card')}>
+        <Icon className="size-[18px]" aria-hidden="true" />
       </span>
-      <span className={cn('flex-1 truncate', collapsed && 'sr-only')}>{label}</span>
-      {badge ? (
-        <span className={cn('rounded-full bg-lux-rose px-2 py-0.5 text-[11px] font-bold tabular-nums text-white', collapsed && 'absolute -right-1 -top-1 px-1.5')}>
-          {badge}
+      <span className={cn('flex min-w-0 flex-1 flex-col leading-tight', collapsed && 'sr-only')}>
+        <span className="truncate text-[16px]">{item.label}</span>
+        <span className={cn('truncate text-[11px] font-medium', active ? 'text-white/60' : 'text-rc-muted')}>{item.hint}</span>
+      </span>
+      {item.badge ? (
+        <span className={cn('rounded-full bg-rc-error px-2 py-0.5 text-[11px] font-bold tabular-nums text-white', collapsed && 'absolute -right-1 -top-1 px-1.5')}>
+          {item.badge}
           <span className="sr-only"> waiting</span>
         </span>
       ) : null}
@@ -54,106 +105,19 @@ function NavLink({
   )
 }
 
-function RewardsGroup({ alerts, collapsed, onExpandSidebar, onNavigate }: { alerts: Alerts; collapsed?: boolean; onExpandSidebar?: () => void; onNavigate?: () => void }) {
+function Sidebar({ alerts, collapsed, onNavigate }: { alerts: Alerts; collapsed?: boolean; onNavigate?: () => void }) {
   const pathname = usePathname()
-  const inRewards = isUnder(pathname, REWARDS_BASE)
-  const [open, setOpen] = useState(false)
-
-  const badgeFor = (slug: string) =>
-    slug === 'activities' ? alerts.sales : slug === 'redemptions' ? alerts.redemptions : slug === 'cart-requests' ? alerts.cartRequests : undefined
-  const total = alerts.sales + alerts.redemptions + alerts.cartRequests
-
+  const groups = navGroups(alerts.sales + alerts.redemptions + alerts.cartRequests)
   return (
-    <div>
-      <button
-        type="button"
-        onClick={() => {
-          if (collapsed) {
-            onExpandSidebar?.()
-            setOpen(true)
-          } else setOpen((v) => !v)
-        }}
-        aria-expanded={collapsed ? false : open}
-        aria-controls="rewards-engine-submenu"
-        title={collapsed ? 'Rewards Engine' : undefined}
-        className={cn(
-          'relative flex min-h-12 w-full items-center gap-3 rounded-2xl px-3 text-left text-[15px] font-semibold transition-colors',
-          collapsed && 'justify-center px-0',
-          inRewards ? 'text-lux-ink' : 'text-lux-ink/80 hover:bg-lux-gold-soft',
-        )}
-      >
-        <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-lux-gold-soft text-lux-gold">
-          <Trophy className="size-[18px]" aria-hidden="true" />
-        </span>
-        <span className={cn('flex-1', collapsed && 'sr-only')}>Rewards Engine</span>
-        {collapsed ? (
-          total > 0 ? <span className="absolute -right-1 -top-1 rounded-full bg-lux-rose px-1.5 py-0.5 text-[11px] font-bold text-white">{total}</span> : null
-        ) : (
-          <ChevronDown className={cn('size-4 text-lux-muted transition-transform', open && 'rotate-180')} aria-hidden="true" />
-        )}
-      </button>
-      <div className={cn('grid transition-[grid-template-rows] duration-200 ease-out', open && !collapsed ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]')}>
-        <div className="overflow-hidden">
-          <div id="rewards-engine-submenu" className="ml-5 mt-0.5 flex flex-col gap-0.5 border-l border-lux-line pl-3">
-            {REWARD_SECTIONS.map((s) => {
-              const href = rewardHref(s.slug)
-              return (
-                <NavLink
-                  key={s.slug}
-                  href={href}
-                  icon={s.icon}
-                  label={s.label}
-                  small
-                  active={isUnder(pathname, href)}
-                  badge={badgeFor(s.slug) || undefined}
-                  onNavigate={onNavigate}
-                />
-              )
-            })}
-          </div>
+    <nav aria-label="Admin modules" className={cn('flex h-full flex-col gap-4 overflow-y-auto pb-6 pt-3 [scrollbar-width:thin]', collapsed ? 'px-3' : 'px-4')}>
+      {groups.map((group) => (
+        <div key={group.title} className="flex flex-col gap-1">
+          <p className={cn('px-3 pb-1 text-[12px] font-bold text-rc-accent-ink', collapsed && 'sr-only')}>{group.title}</p>
+          {group.items.map((item) => (
+            <NavLink key={item.href} item={item} active={isUnder(pathname, item.href)} collapsed={collapsed} onNavigate={onNavigate} />
+          ))}
         </div>
-      </div>
-    </div>
-  )
-}
-
-function Sidebar({ alerts, collapsed, onExpand, onNavigate }: { alerts: Alerts; collapsed?: boolean; onExpand?: () => void; onNavigate?: () => void }) {
-  const pathname = usePathname()
-  return (
-    <nav aria-label="Admin modules" className={cn('flex h-full flex-col gap-1 overflow-y-auto pb-4 pt-2 [scrollbar-width:thin]', collapsed ? 'px-3' : 'px-4')}>
-      <p className={cn('px-3 pb-1 pt-2 text-[11px] font-bold uppercase tracking-[0.14em] text-lux-muted', collapsed && 'sr-only')}>दुकान</p>
-      <NavLink href="/admin/dashboard" icon={LayoutDashboard} label="डैशबोर्ड" active={isUnder(pathname, '/admin/dashboard')} collapsed={collapsed} onNavigate={onNavigate} />
-      <NavLink href="/admin/billing" icon={Calculator} label="नया बिल" active={isUnder(pathname, '/admin/billing')} collapsed={collapsed} onNavigate={onNavigate} />
-      <NavLink href="/admin/bills" icon={ScrollText} label="पुराने बिल" active={isUnder(pathname, '/admin/bills')} collapsed={collapsed} onNavigate={onNavigate} />
-      <NavLink href="/admin/products" icon={Package} label="सामान" active={isUnder(pathname, '/admin/products')} collapsed={collapsed} onNavigate={onNavigate} />
-      <NavLink href="/admin/estimator" icon={House} label="मकान का हिसाब" active={isUnder(pathname, '/admin/estimator')} collapsed={collapsed} onNavigate={onNavigate} />
-      <NavLink href="/admin/inventory" icon={Warehouse} label="स्टॉक" active={isUnder(pathname, '/admin/inventory')} collapsed={collapsed} onNavigate={onNavigate} />
-      <NavLink href="/admin/customers" icon={Users} label="ग्राहक" active={isUnder(pathname, '/admin/customers')} collapsed={collapsed} onNavigate={onNavigate} />
-      <NavLink href="/admin/accounts" icon={Wallet} label="पैसे का हिसाब" active={isUnder(pathname, '/admin/accounts')} collapsed={collapsed} onNavigate={onNavigate} />
-      <NavLink href="/admin/reports" icon={BarChart3} label="रिपोर्ट" active={isUnder(pathname, '/admin/reports')} collapsed={collapsed} onNavigate={onNavigate} />
-      <NavLink href="/admin/settings" icon={Settings2} label="सेटिंग" active={isUnder(pathname, '/admin/settings')} collapsed={collapsed} onNavigate={onNavigate} />
-      <p className={cn('px-3 pb-1 pt-3 text-[11px] font-bold uppercase tracking-[0.14em] text-lux-muted', collapsed && 'sr-only')}>Main</p>
-      <RewardsGroup alerts={alerts} collapsed={collapsed} onExpandSidebar={onExpand} onNavigate={onNavigate} />
-      <NavLink href="/admin/contractors" icon={HardHat} label="Contractor" active={isUnder(pathname, '/admin/contractors')} collapsed={collapsed} onNavigate={onNavigate} />
-
-      {collapsed ? null : (
-        <div className="mt-auto pt-6">
-          <div className="relative overflow-hidden rounded-3xl bg-lux-ink p-5 text-white">
-            <div className="absolute -right-6 -top-6 size-24 rounded-full bg-lux-gold-bright/25 blur-2xl" aria-hidden="true" />
-            <Crown className="size-6 text-lux-gold-bright" aria-hidden="true" />
-            <p className="mt-3 text-[15px] font-bold">Contractor Rewards Programme</p>
-            <p className="mt-1 text-[13px] text-white/70">Rewards, contractors and claims in one place.</p>
-            <Link
-              href={rewardHref('overview')}
-              onClick={onNavigate}
-              className="mt-4 inline-flex min-h-10 items-center gap-2 rounded-full bg-lux-gold-bright px-4 text-[13px] font-bold text-lux-ink hover:bg-amber-300"
-            >
-              <BookOpen className="size-4" aria-hidden="true" />
-              Open programme
-            </Link>
-          </div>
-        </div>
-      )}
+      ))}
     </nav>
   )
 }
@@ -161,19 +125,78 @@ function Sidebar({ alerts, collapsed, onExpand, onNavigate }: { alerts: Alerts; 
 function Brand({ brand, logoUrl }: { brand: string; logoUrl?: string }) {
   const [first, ...rest] = brand.split(' ')
   return (
-    <Link href="/admin/contractors" className="flex min-w-0 items-center gap-2.5">
+    <Link href="/admin/dashboard" className="flex min-w-0 items-center gap-2.5">
       {logoUrl ? (
         <BrandLogo className="size-10 shrink-0" src={logoUrl} />
       ) : (
-        <span className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-lux-ink text-lg font-black text-lux-gold-bright" aria-hidden="true">
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-rc-primary text-lg font-black text-rc-accent" aria-hidden="true">
           {first?.[0]?.toUpperCase() ?? 'R'}
         </span>
       )}
       <span className="min-w-0 leading-tight">
-        <span className="block truncate text-[16px] font-extrabold tracking-tight text-lux-ink">{first}</span>
-        <span className="block truncate text-[11px] font-bold uppercase tracking-[0.2em] text-lux-gold">{rest.join(' ') || 'Admin'}</span>
+        <span className="block truncate text-[16px] font-extrabold tracking-tight text-rc-ink">{first}</span>
+        <span className="block truncate text-[11px] font-bold uppercase tracking-[0.2em] text-rc-accent-ink">{rest.join(' ') || 'Admin'}</span>
       </span>
     </Link>
+  )
+}
+
+function BottomBar({ onMore }: { onMore: () => void }) {
+  const pathname = usePathname()
+  return (
+    <nav
+      aria-label="मुख्य काम"
+      className="fixed inset-x-0 bottom-0 z-30 border-t border-rc-line bg-rc-card pb-[env(safe-area-inset-bottom)] lg:hidden"
+    >
+      <div className="mx-auto flex h-16 max-w-lg items-stretch">
+        {BOTTOM_TABS.map((tab) => {
+          const active = isUnder(pathname, tab.href)
+          return (
+            <Link
+              key={tab.href}
+              href={tab.href}
+              aria-current={active ? 'page' : undefined}
+              className={cn('flex flex-1 flex-col items-center justify-center gap-1 text-[13px] font-bold', active ? 'text-rc-primary' : 'text-rc-muted')}
+            >
+              <span className={cn('flex h-7 w-12 items-center justify-center rounded-full', active && 'bg-rc-accent-soft')}>
+                <tab.icon className="size-5" aria-hidden="true" />
+              </span>
+              {tab.label}
+            </Link>
+          )
+        })}
+        <button type="button" onClick={onMore} className="flex flex-1 flex-col items-center justify-center gap-1 text-[13px] font-bold text-rc-muted">
+          <span className="flex h-7 w-12 items-center justify-center rounded-full">
+            <MoreHorizontal className="size-5" aria-hidden="true" />
+          </span>
+          और
+        </button>
+      </div>
+    </nav>
+  )
+}
+
+/** Presses the page's main microphone, or opens the shop's voice helper on the dashboard. */
+function VoiceFab() {
+  const router = useRouter()
+  const talk = () => {
+    const mic = document.querySelector<HTMLButtonElement>('[data-voice-primary]')
+    if (mic) {
+      mic.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      mic.click()
+    } else {
+      router.push('/admin/dashboard#voice')
+    }
+  }
+  return (
+    <button
+      type="button"
+      onClick={talk}
+      aria-label="बोलकर काम करें"
+      className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] right-4 z-30 flex size-16 items-center justify-center rounded-full bg-rc-primary text-rc-accent shadow-lg ring-4 ring-rc-bg focus-visible:outline-4 focus-visible:outline-rc-accent lg:bottom-8 lg:right-8"
+    >
+      <Mic className="size-7" aria-hidden="true" />
+    </button>
   )
 }
 
@@ -196,9 +219,12 @@ export function AdminShell({
   children: ReactNode
 }) {
   useIosStatusBarFix()
+  const pathname = usePathname()
   const [open, setOpen] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
-  const help = adminHelpFor(usePathname())
+  const help = adminHelpFor(pathname)
+  // Contractor Management keeps its original look; every other admin screen gets Heritage Emerald.
+  const heritage = !isUnder(pathname, CONTRACTOR_BASE)
 
   useEffect(() => {
     setCollapsed(window.localStorage.getItem(COLLAPSE_KEY) === '1')
@@ -210,9 +236,9 @@ export function AdminShell({
   }
   const alertCount = alerts.sales + alerts.redemptions + alerts.cartRequests
   const alertItems = [
-    { label: 'Sales to approve', count: alerts.sales, href: rewardHref('activities', { status: 'submitted' }), icon: ClipboardList },
-    { label: 'Gift redemption requests', count: alerts.redemptions, href: rewardHref('redemptions', { status: 'new' }), icon: PackageCheck },
-    { label: 'New cart requests', count: alerts.cartRequests, href: rewardHref('cart-requests'), icon: ShoppingCart },
+    { label: 'बिक्री मंज़ूर करनी है', count: alerts.sales, href: rewardHref('activities', { status: 'submitted' }), icon: ClipboardList },
+    { label: 'गिफ्ट की माँग', count: alerts.redemptions, href: rewardHref('redemptions', { status: 'new' }), icon: PackageCheck },
+    { label: 'कार्ट की माँग', count: alerts.cartRequests, href: rewardHref('cart-requests'), icon: ShoppingCart },
   ]
   const initials = adminName
     .split(' ')
@@ -223,26 +249,18 @@ export function AdminShell({
   const roleLabel = adminRole.replace(/_/g, ' ')
 
   return (
-    <div className="admin-lux min-h-dvh bg-lux-canvas text-lux-ink">
+    <div className="admin-lux min-h-dvh bg-rc-bg text-rc-ink">
       {/* On the iPhone home-screen app the page runs under the status bar, so the header leaves that space free (--sa-top, see globals.css). */}
       <header
-        className="sticky top-0 z-30 border-b border-lux-line bg-lux-canvas/85 pt-[var(--sa-top)] backdrop-blur-xl"
-        style={{ boxShadow: 'inset 0 env(safe-area-inset-top) 0 0 #18181b' }}
+        className="sticky top-0 z-30 border-b border-rc-line bg-rc-bg/90 pt-[var(--sa-top)] backdrop-blur-xl"
+        style={{ boxShadow: 'inset 0 env(safe-area-inset-top) 0 0 #192822' }}
       >
         <div className="flex h-[72px] items-center gap-2 px-3 sm:gap-3 sm:px-4 lg:px-6">
-          <button
-            type="button"
-            onClick={() => setOpen(true)}
-            className="flex size-11 shrink-0 items-center justify-center rounded-full border border-lux-line bg-lux-card lg:hidden"
-            aria-label="Open menu"
-          >
-            <Menu className="size-5" aria-hidden="true" />
-          </button>
           <div className={cn('flex min-w-0 items-center gap-2 transition-[width] duration-200', collapsed ? 'lg:w-[180px]' : 'lg:w-[264px]')}>
             <button
               type="button"
               onClick={() => updateCollapsed(!collapsed)}
-              className="hidden size-10 shrink-0 items-center justify-center rounded-full text-lux-muted hover:bg-lux-gold-soft hover:text-lux-ink lg:flex"
+              className="hidden size-10 shrink-0 items-center justify-center rounded-full text-rc-muted hover:bg-rc-accent-soft hover:text-rc-ink lg:flex"
               aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
               aria-pressed={collapsed}
             >
@@ -251,58 +269,56 @@ export function AdminShell({
             <Brand brand={brand} logoUrl={logoUrl} />
           </div>
 
-          <form action="/admin/contractors" role="search" className="hidden flex-1 md:block">
-            <label htmlFor="admin-search" className="sr-only">Search contractors</label>
+          <form action={CONTRACTOR_BASE} role="search" className="hidden flex-1 md:block">
+            <label htmlFor="admin-search" className="sr-only">ठेकेदार खोजें</label>
             <div className="relative max-w-xl">
-              <Search className="pointer-events-none absolute left-4 top-1/2 size-5 -translate-y-1/2 text-lux-muted" aria-hidden="true" />
+              <Search className="pointer-events-none absolute left-4 top-1/2 size-5 -translate-y-1/2 text-rc-muted" aria-hidden="true" />
               <input
                 id="admin-search"
                 name="q"
                 type="search"
-                placeholder="Search contractor name, phone, or code..."
-                className="h-12 w-full rounded-full border border-lux-line bg-lux-card pl-12 pr-4 text-[15px] text-lux-ink placeholder:text-lux-muted focus:border-lux-violet focus:outline-none focus:ring-4 focus:ring-lux-violet/15"
+                placeholder="ठेकेदार का नाम, फ़ोन या कोड..."
+                className="h-12 w-full rounded-full border border-rc-line bg-rc-card pl-12 pr-4 text-[15px] text-rc-ink placeholder:text-rc-muted focus:border-rc-secondary focus:outline-none focus:ring-4 focus:ring-rc-secondary/15"
               />
             </div>
           </form>
 
           <div className="ml-auto flex shrink-0 items-center gap-2">
             {help ? (
-              <button type="button" onClick={() => speakHindi(help)} aria-label="यह पेज क्या है, सुनें" className="flex size-12 items-center justify-center rounded-full bg-lux-gold-bright text-lux-ink">
-                <Volume2 className="size-6" aria-hidden="true" />
+              <button
+                type="button"
+                onClick={() => speakHindi(help)}
+                aria-label="यह पेज क्या है, सुनें"
+                className="flex size-11 items-center justify-center rounded-full bg-rc-accent-soft text-rc-accent-ink hover:bg-rc-accent hover:text-rc-primary"
+              >
+                <Volume2 className="size-5" aria-hidden="true" />
               </button>
             ) : null}
-            <Link
-              href="/admin/contractors"
-              className="flex size-11 items-center justify-center rounded-full border border-lux-line bg-lux-card md:hidden"
-              aria-label="Search contractors"
-            >
-              <Search className="size-5" aria-hidden="true" />
-            </Link>
 
             <DropdownMenu>
               <DropdownMenuTrigger
-                className="relative flex size-11 items-center justify-center rounded-full border border-lux-line bg-lux-card outline-none hover:bg-lux-gold-soft focus-visible:ring-2 focus-visible:ring-lux-violet"
-                aria-label={alertCount > 0 ? `Notifications, ${alertCount} awaiting review` : 'Notifications, nothing awaiting review'}
+                className="relative flex size-11 items-center justify-center rounded-full border border-rc-line bg-rc-card outline-none hover:bg-rc-accent-soft focus-visible:ring-2 focus-visible:ring-rc-secondary"
+                aria-label={alertCount > 0 ? `सूचना, ${alertCount} काम बाकी` : 'सूचना, कोई काम बाकी नहीं'}
               >
                 <Bell className="size-5" aria-hidden="true" />
                 {alertCount > 0 ? (
-                  <span className="absolute -right-0.5 -top-0.5 flex min-w-5 items-center justify-center rounded-full bg-lux-rose px-1 text-[11px] font-bold tabular-nums text-white" aria-hidden="true">
+                  <span className="absolute -right-0.5 -top-0.5 flex min-w-5 items-center justify-center rounded-full bg-rc-error px-1 text-[11px] font-bold tabular-nums text-white" aria-hidden="true">
                     {alertCount > 99 ? '99+' : alertCount}
                   </span>
                 ) : null}
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-72 rounded-2xl">
                 <DropdownMenuGroup>
-                  <DropdownMenuLabel className="py-2 text-sm font-bold text-lux-ink">Awaiting review</DropdownMenuLabel>
+                  <DropdownMenuLabel className="py-2 text-sm font-bold text-rc-ink">ये काम बाकी हैं</DropdownMenuLabel>
                 </DropdownMenuGroup>
                 <DropdownMenuSeparator />
                 {alertItems.map((item) => (
-                  <DropdownMenuItem key={item.label} render={<Link href={item.href} />} className="min-h-10 justify-between gap-3">
+                  <DropdownMenuItem key={item.label} render={<Link href={item.href} />} className="min-h-11 justify-between gap-3">
                     <span className="flex items-center gap-2">
                       <item.icon className="size-4" aria-hidden="true" />
                       {item.label}
                     </span>
-                    <span className={cn('min-w-6 rounded-full px-2 py-0.5 text-center text-xs font-bold tabular-nums', item.count > 0 ? 'bg-lux-rose-soft text-lux-rose' : 'bg-lux-canvas text-lux-muted')}>
+                    <span className={cn('min-w-6 rounded-full px-2 py-0.5 text-center text-xs font-bold tabular-nums', item.count > 0 ? 'bg-rc-error/10 text-rc-error' : 'bg-rc-bg text-rc-muted')}>
                       {item.count}
                     </span>
                   </DropdownMenuItem>
@@ -310,62 +326,67 @@ export function AdminShell({
                 <DropdownMenuSeparator />
                 <DropdownMenuItem render={<Link href={rewardHref('notifications')} />}>
                   <Bell className="size-4" aria-hidden="true" />
-                  Contractor notifications
+                  ठेकेदारों को सूचना
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
 
             <DropdownMenu>
-              <DropdownMenuTrigger className="flex items-center gap-2 rounded-full border border-lux-line bg-lux-card py-1 pl-1 pr-1 outline-none hover:bg-lux-gold-soft focus-visible:ring-2 focus-visible:ring-lux-violet sm:pr-3">
-                <span className="flex size-9 items-center justify-center rounded-full bg-gradient-to-br from-lux-gold-bright to-lux-gold text-sm font-bold text-white" aria-hidden="true">
+              <DropdownMenuTrigger className="flex items-center gap-2 rounded-full border border-rc-line bg-rc-card py-1 pl-1 pr-1 outline-none hover:bg-rc-accent-soft focus-visible:ring-2 focus-visible:ring-rc-secondary sm:pr-3">
+                <span className="flex size-9 items-center justify-center rounded-full bg-rc-secondary text-sm font-bold text-rc-accent" aria-hidden="true">
                   {initials}
                 </span>
                 <span className="hidden text-left leading-tight sm:block">
                   <span className="block max-w-32 truncate text-[14px] font-bold">{adminName}</span>
-                  <span className="block text-[11px] capitalize text-lux-muted">{roleLabel}</span>
+                  <span className="block text-[11px] capitalize text-rc-muted">{roleLabel}</span>
                 </span>
-                <ChevronDown className="hidden size-4 text-lux-muted sm:block" aria-hidden="true" />
+                <ChevronDown className="hidden size-4 text-rc-muted sm:block" aria-hidden="true" />
                 <span className="sr-only">Open profile menu</span>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-56 rounded-2xl">
                 <DropdownMenuGroup>
                   <DropdownMenuLabel className="flex flex-col gap-0.5 py-2">
-                    <span className="text-sm font-bold text-lux-ink">{adminName}</span>
-                    <span className="text-xs capitalize text-lux-muted">{roleLabel}</span>
+                    <span className="text-sm font-bold text-rc-ink">{adminName}</span>
+                    <span className="text-xs capitalize text-rc-muted">{roleLabel}</span>
                   </DropdownMenuLabel>
                 </DropdownMenuGroup>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem render={<Link href="/admin/profile" />}>
                   <UserRound className="size-4" aria-hidden="true" />
-                  My profile
+                  मेरी प्रोफ़ाइल
                 </DropdownMenuItem>
                 {adminRole === 'super_admin' ? (
                   <DropdownMenuItem render={<Link href="/admin/admins" />}>
                     <UserCog className="size-4" aria-hidden="true" />
-                    Admin management
+                    एडमिन लोग
                   </DropdownMenuItem>
                 ) : null}
-                <DropdownMenuItem render={<Link href="/admin/dashboard" />}>
-                  <LayoutDashboard className="size-4" aria-hidden="true" />
-                  Dashboard
-                </DropdownMenuItem>
                 <DropdownMenuItem render={<Link href={rewardHref('configuration')} />}>
                   <Gift className="size-4" aria-hidden="true" />
-                  Rewards configuration
+                  इनाम की सेटिंग
                 </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => window.dispatchEvent(new Event(SHOW_INSTALL_EVENT))}>
                   <Smartphone className="size-4" aria-hidden="true" />
-                  Add app to home screen
+                  फ़ोन पर ऐप लगाएँ
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <form action={logoutAction}>
                   <DropdownMenuItem render={<button type="submit" className="w-full" />} variant="destructive">
                     <LogOut className="size-4" aria-hidden="true" />
-                    Log out
+                    लॉग आउट
                   </DropdownMenuItem>
                 </form>
               </DropdownMenuContent>
             </DropdownMenu>
+
+            <button
+              type="button"
+              onClick={() => setOpen(true)}
+              className="flex size-11 shrink-0 items-center justify-center rounded-full border border-rc-line bg-rc-card lg:hidden"
+              aria-label="पूरा मेन्यू खोलें"
+            >
+              <Menu className="size-5" aria-hidden="true" />
+            </button>
           </div>
         </div>
       </header>
@@ -373,20 +394,23 @@ export function AdminShell({
       <div className="flex">
         <aside
           className={cn(
-            'sticky top-[calc(72px+var(--sa-top))] hidden h-[calc(100dvh-72px-var(--sa-top))] shrink-0 border-r border-lux-line transition-[width] duration-200 ease-out lg:block',
+            'sticky top-[calc(72px+var(--sa-top))] hidden h-[calc(100dvh-72px-var(--sa-top))] shrink-0 border-r border-rc-line bg-rc-card transition-[width] duration-200 ease-out lg:block',
             collapsed ? 'w-[88px]' : 'w-[288px]',
           )}
         >
-          <Sidebar alerts={alerts} collapsed={collapsed} onExpand={() => updateCollapsed(false)} />
+          <Sidebar alerts={alerts} collapsed={collapsed} />
         </aside>
-        <main className="min-w-0 flex-1 px-3 py-5 sm:px-6 lg:px-8 lg:py-8">
+        <main className={cn('min-w-0 flex-1 px-3 pb-36 pt-5 sm:px-6 lg:px-8 lg:pb-28 lg:pt-8', heritage && 'admin-heritage')}>
           <div className="mx-auto flex w-full max-w-7xl min-w-0 flex-col gap-6">{children}</div>
         </main>
       </div>
 
+      <BottomBar onMore={() => setOpen(true)} />
+      <VoiceFab />
+
       <Sheet open={open} onOpenChange={setOpen}>
-        <SheetContent side="left" className="w-[300px] max-w-[85vw] border-0 bg-lux-canvas p-0" showCloseButton={false}>
-          <SheetTitle className="sr-only">Menu</SheetTitle>
+        <SheetContent side="left" className="w-[300px] max-w-[85vw] border-0 bg-rc-card p-0" showCloseButton={false}>
+          <SheetTitle className="sr-only">पूरा मेन्यू</SheetTitle>
           <div className="flex h-full flex-col pt-[var(--sa-top)]">
             <div className="flex h-[72px] shrink-0 items-center px-4">
               <Brand brand={brand} logoUrl={logoUrl} />
@@ -399,13 +423,12 @@ export function AdminShell({
       </Sheet>
 
       <Toaster position="top-right" theme="light" richColors closeButton />
-      {/* Admin has no bottom tab bar, so the popup sits at the bottom (bottom-right on desktop). */}
       <InstallPromptCard
         appName={`${brand} Admin`}
         logoUrl={logoUrl}
-        description="Open the admin panel in one tap from the home screen, like an app."
+        description="होम स्क्रीन से एक बार दबाकर एडमिन खोलें, ऐप जैसा।"
         storageKey="rc_admin_install_dismissed_until"
-        className="bottom-[calc(1rem+env(safe-area-inset-bottom))] sm:right-6 sm:left-auto sm:mx-0"
+        className="bottom-[calc(10rem+env(safe-area-inset-bottom))] sm:right-6 sm:left-auto sm:mx-0 lg:bottom-28"
       />
     </div>
   )

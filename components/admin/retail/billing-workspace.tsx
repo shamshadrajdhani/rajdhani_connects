@@ -549,7 +549,7 @@ export function BillingWorkspace({
 
           {/* Voice */}
           <SectionCard className="border-lux-ink/10 bg-lux-canvas">
-            <VoiceButton review onTranscript={(text) => handleCommand(parseBillingCommand(text, { products, customers: customerList }), text)} label="बोलकर सामान जोड़ें" hint="जैसे: रमेश ने सौ स्क्वायर फीट व्हाइट मार्बल लिया है" compact />
+            <VoiceButton primary review onTranscript={(text) => handleCommand(parseBillingCommand(text, { products, customers: customerList }), text)} label="बोलकर सामान जोड़ें" hint="जैसे: रमेश ने सौ स्क्वायर फीट व्हाइट मार्बल लिया है" compact />
             {heard || reply ? (
               <div aria-live="polite" className="mt-3 flex flex-col gap-1 rounded-2xl bg-lux-card px-4 py-3 text-[14px]">
                 {heard ? <p className="text-lux-muted"><span className="font-bold text-lux-ink">आपने कहा:</span> {heard}</p> : null}
