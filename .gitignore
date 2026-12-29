@@ -27,3 +27,4 @@ yarn-error.log*
 next-env.d.ts
 # local browser test screenshots
 /visualizer-test-output/
+.v0-tmp/
