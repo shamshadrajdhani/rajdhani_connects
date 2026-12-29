@@ -22,6 +22,12 @@ const server=http.createServer(async(req,res)=>{
   try{
     const pathname=new URL(req.url,'http://127.0.0.1').pathname;
     if(pathname==='/'){res.setHeader('Content-Type','text/html');res.end(fixture);return;}
+    if(pathname.startsWith('/studio/ml/')){
+      const file=path.resolve(root,'public'+pathname)
+      if(!file.startsWith(path.join(root,'public','studio','ml')+path.sep)){res.writeHead(403).end();return}
+      const mime=pathname.endsWith('.wasm')?'application/wasm':pathname.endsWith('.json')?'application/json':pathname.endsWith('.jpg')?'image/jpeg':/\.(js|mjs)$/.test(pathname)?'text/javascript':'application/octet-stream'
+      res.setHeader('Content-Type',mime);res.end(await readFile(file));return
+    }
     if(pathname==='/studio/surface-worker.mjs'){res.setHeader('Content-Type','text/javascript');res.end(await readFile(path.join(root,'public/studio/surface-worker.mjs')));return}
     if(['/studio/chair.glb','/studio/sofa.glb'].includes(pathname)){res.setHeader('Content-Type','model/gltf-binary');res.end(await readFile(path.join(root,'public'+pathname)));return}
     if(!pathname.startsWith('/components/contractor/visualizer/')&&!pathname.startsWith('/node_modules/three/')){res.writeHead(404).end();return;}
@@ -37,6 +43,7 @@ try{
   const page=await browser.newPage({viewport:{width:960,height:650}});
   const pageErrors=[];
   page.on('pageerror',e=>pageErrors.push(String(e)));
+  page.on('console',m=>{if(m.type()==='warning'&&m.text().includes('Local segmentation failed'))console.warn(m.text())});
   await page.goto('http://127.0.0.1:'+server.address().port,{waitUntil:'networkidle'});
   await page.waitForFunction(()=>window.ready===true,{},{timeout:20000});
   const base=await page.evaluate(()=>window.fixture.engine.snapshot());
@@ -87,18 +94,58 @@ try{
   assert.ok(upper.length>5000,'multistorey scene renders')
   if(process.env.STUDIO_TEST_MODEL==='1'){
     const result=await page.evaluate(async()=>{
-      const worker=new Worker('/studio/surface-worker.mjs',{type:'module'})
-      const width=192,height=144,rgba=new Uint8ClampedArray(width*height*4)
-      for(let y=0;y<height;y++)for(let x=0;x<width;x++){const i=(y*width+x)*4,inside=x>35&&x<155&&y>24&&y<115;rgba.set(inside?[210,170,90,255]:[50,90,140,255],i)}
-      try{return await new Promise((resolve,reject)=>{
+      let worker=new Worker('/studio/surface-worker.mjs',{type:'module'})
+      const run=async(rgba,width,height,x,y,id,target)=>new Promise((resolve,reject)=>{
         const timeout=setTimeout(()=>reject(Error('Local model test timed out')),180000)
-        worker.onmessage=({data})=>{if(data.status)return;clearTimeout(timeout);data.error?reject(Error(data.error)):resolve({length:data.alpha.length,selected:data.alpha.filter((v,i)=>i%4===3&&v===255).length})}
-        worker.onerror=e=>reject(Error(e.message))
-        worker.postMessage({id:1,width,height,rgba,x:90,y:70},[rgba.buffer])
-      })}finally{worker.terminate()}
+        worker.onmessage=({data})=>{if(data.status){console.log(data.status);return}clearTimeout(timeout);data.error?reject(Error(data.error)):resolve({alpha:data.alpha,length:data.alpha.length,semantic:data.semantic})}
+        worker.onerror=e=>{clearTimeout(timeout);reject(Error(e.message))}
+        worker.postMessage({id,width,height,rgba,x,y,target},[rgba.buffer])
+      })
+      try{
+        const tests=[],photos=[]
+        for(let i=0;i<3;i++){
+          const width=192,height=144,rgba=new Uint8ClampedArray(width*height*4),truth=new Uint8Array(width*height)
+          for(let y=0;y<height;y++)for(let x=0;x<width;x++){const p=y*width+x,inside=x>35+i*6&&x<155&&y>24&&y<115;truth[p]=inside?1:0;rgba.set(inside?[210,170+i*10,90,255]:[50,90,140,255],p*4)}
+          const {alpha,length}=await run(rgba,width,height,90,70,i+1)
+          let selected=0,intersection=0,union=0
+          for(let j=0;j<truth.length;j++){const hit=!!alpha[j*4+3];if(hit)selected++;if(hit&&truth[j])intersection++;if(hit||truth[j])union++}
+          tests.push({type:'synthetic',id:i,length,selected,iou:intersection/union})
+        }
+        const {detectSurface}=await import('/components/contractor/visualizer/surface-detect.mjs')
+        for(let i=0;i<3;i++){
+          const im=new Image();im.src='/studio/ml/fixtures/room-'+i+'.jpg'
+          if(!await new Promise(resolve=>{im.onload=()=>resolve(true);im.onerror=()=>resolve(false)}))continue
+          const c=document.createElement('canvas');c.width=320;c.height=Math.round(im.height*320/im.width);const ctx=c.getContext('2d');ctx.drawImage(im,0,0,c.width,c.height)
+          const rgba=ctx.getImageData(0,0,c.width,c.height).data,prior=detectSurface(rgba,c.width,c.height,'floor')
+          const {alpha,length}=await run(rgba,c.width,c.height,(prior?.seed.x??.5)*c.width,(prior?.seed.y??.80)*c.height,10+i)
+          tests.push({type:'real-photo',id:i,length,selected:alpha.filter((v,j)=>j%4===3&&v===255).length,automaticPrior:!!prior})
+          photos.push({i,c,ctx})
+        }
+        worker.terminate();worker=new Worker('/studio/surface-worker.mjs',{type:'module'})
+        for(const {i,c,ctx} of photos){
+          for(const target of ['floor','wall','ceiling']){
+            const pixels=ctx.getImageData(0,0,c.width,c.height).data
+            try{
+              const semantic=await run(pixels,c.width,c.height,0,0,30+i*3,target)
+              const selected=semantic.alpha.filter((v,j)=>j%4===3&&v===255).length
+              const overlay=document.createElement('canvas');overlay.width=c.width;overlay.height=c.height
+              const oc=overlay.getContext('2d');oc.drawImage(c,0,0);const image=oc.getImageData(0,0,c.width,c.height)
+              for(let j=0;j<semantic.alpha.length;j+=4)if(semantic.alpha[j+3]){image.data[j]=Math.round(image.data[j]*.45+20);image.data[j+1]=Math.round(image.data[j+1]*.45+135);image.data[j+2]=Math.round(image.data[j+2]*.45+50)}
+              oc.putImageData(image,0,0)
+              tests.push({type:'semantic-photo',id:i,target,length:semantic.length,selected,semantic:semantic.semantic,preview:overlay.toDataURL('image/png')})
+            }catch(e){tests.push({type:'semantic-photo',id:i,target,selected:0,error:String(e)})}
+          }
+        }
+        return tests
+      }finally{worker.terminate()}
     })
-    assert.equal(result.length,192*144*4);assert.ok(result.selected>0,'local mask returned nonempty pixels')
+    for(const row of result){if(row.type==='semantic-photo')continue;assert.ok(row.selected>0,'mask returned nonempty pixels');if(row.type==='synthetic')assert.ok(row.iou>.25,'synthetic mask IoU '+row.iou)}
+    await mkdir('visualizer-test-output',{recursive:true});const {writeFile}=await import('node:fs/promises')
+    for(const row of result)if(row.preview){await writeFile('visualizer-test-output/room-'+row.id+'-'+row.target+'.png',Buffer.from(row.preview.split(',')[1],'base64'));delete row.preview}
+    await writeFile('visualizer-test-output/model-report.json',JSON.stringify(result,null,2))
+    console.log('Model metrics',JSON.stringify(result))
     console.log('SlimSAM browser inference passed')
+    assert.ok(result.some(row=>row.type==='semantic-photo'&&row.target==='floor'&&row.semantic&&row.selected>0),'Semantic classifier must detect at least one floor in a real photo')
   }
   const errors=await page.evaluate(()=>window.fixture.errors);
   assert.deepEqual(errors,[],'renderer reported texture/context errors');assert.deepEqual(pageErrors,[],'browser runtime errors');

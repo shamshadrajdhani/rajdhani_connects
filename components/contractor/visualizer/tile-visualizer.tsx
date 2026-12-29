@@ -6,6 +6,7 @@ import type { Product } from '@/lib/types'
 import { useCart } from '@/components/contractor/cart/cart-store'
 import { cn } from '@/lib/utils'
 import { drawWarped, orderCorners, pointInQuad, quadAspect, type Pt, type Quad } from './warp'
+import { detectSurface } from './surface-detect.mjs'
 import { isolate } from './mask.mjs'
 interface Area {
   id: number
@@ -115,29 +116,36 @@ export function TileVisualizer({ products }: { products: Product[] }) {
   const [added, setAdded] = useState(false)
   const [tool,setTool]=useState('Corners'),[split,setSplit]=useState(0),[tolerance,setTolerance]=useState(40),[brush,setBrush]=useState(24)
   const workerRef=useRef<Worker|null>(null)
+  const workerMode=useRef<"semantic"|"prompt"|null>(null)
   const [smartBusy,setSmartBusy]=useState(false)
   useEffect(()=>()=>workerRef.current?.terminate(),[])
-  async function smart(photo:HTMLCanvasElement,p:Pt,area:Area){
+  async function smart(photo:HTMLCanvasElement,p:Pt,area:Area,prior?:number[][],target?:'wall'|'floor'|'ceiling'){
     if(smartBusy)return
     setSmartBusy(true)
     try{
+      const mode=target?'semantic':'prompt'
+      if(workerMode.current!==mode){workerRef.current?.terminate();workerRef.current=null;workerMode.current=mode}
       const worker=workerRef.current??(workerRef.current=new Worker('/studio/surface-worker.mjs',{type:'module'}))
       const c=document.createElement('canvas'),scale=Math.min(1,1024/Math.max(photo.width,photo.height))
       c.width=Math.round(photo.width*scale);c.height=Math.round(photo.height*scale)
       const ctx=c.getContext('2d')!;ctx.drawImage(photo,0,0,c.width,c.height)
       const rgba=ctx.getImageData(0,0,c.width,c.height).data
-      const res=await new Promise<{alpha:Uint8ClampedArray;width:number;height:number}>((resolve,reject)=>{
+      const res=await new Promise<{alpha:Uint8ClampedArray;width:number;height:number;semantic?:boolean;bounds?:[number,number]}>((resolve,reject)=>{
         const timer=setTimeout(()=>{worker.terminate();workerRef.current=null;reject(Error('timeout'))},180000)
         worker.onmessage=({data})=>{if(data.status){setPhotoNotice(data.status);return}clearTimeout(timer);data.error?reject(Error(data.error)):resolve(data)}
         worker.onerror=()=>{clearTimeout(timer);worker.terminate();workerRef.current=null;reject(Error('worker'))}
-        worker.postMessage({id:1,rgba,width:c.width,height:c.height,x:p.x*c.width/photo.width,y:p.y*c.height/photo.height},[rgba.buffer])
+        worker.postMessage({id:1,rgba,width:c.width,height:c.height,x:p.x*c.width/photo.width,y:p.y*c.height/photo.height,prior,target},[rgba.buffer])
       })
       if(photoRef.current!==photo)return
       ctx.putImageData(new ImageData(res.alpha,res.width,res.height),0,0)
       const mask=document.createElement('canvas');mask.width=photo.width;mask.height=photo.height;mask.getContext('2d')!.drawImage(c,0,0,mask.width,mask.height)
-      const points=area.points.length===4?area.points:[{x:0,y:0},{x:photo.width,y:0},{x:photo.width,y:photo.height},{x:0,y:photo.height}]
-      setAreas(old=>old.map(a=>a.id===area.id?{...a,mask,points}:a));setTool('Corners');setPhotoNotice('Smart mask ready. Adjust corners or use Protect/Restore.')
-    }catch{setPhotoNotice('Smart selection unavailable. Use colour selection or manual corners.')}
+      let points=area.points.length===4?area.points:[{x:0,y:0},{x:photo.width,y:0},{x:photo.width,y:photo.height},{x:0,y:photo.height}]
+      if(res.semantic&&res.bounds){
+        const [top,bottom]=res.bounds.map(y=>y*photo.height)
+        points=[{x:0,y:Math.min(points[0].y,top)},{x:photo.width,y:Math.min(points[1].y,top)},{x:photo.width,y:Math.max(points[2].y,bottom)},{x:0,y:Math.max(points[3].y,bottom)}]
+      }
+      setAreas(old=>old.map(a=>a.id===area.id?{...a,mask,points}:a));setTool('Corners');setPhotoNotice(res.semantic?'Surface classified on-device. Review perspective and refine edges if needed.':'Smart mask ready. Adjust corners or use Protect/Restore.')
+    }catch{setPhotoNotice(target?'Surface not confidently detected. Tap Smart or use manual corners.':'Smart selection unavailable. Use colour selection or manual corners.')}
     finally{setSmartBusy(false)}
   }
   const stroke=useRef<{id:number;point:Pt;mask:HTMLCanvasElement}|null>(null)
@@ -523,6 +531,19 @@ export function TileVisualizer({ products }: { products: Product[] }) {
 
   const update = (patch: Partial<Area>) => active && setAreas((all) => all.map((a) => (a.id === active.id ? { ...a, ...patch } : a)))
 
+  async function automatic(target:'wall'|'floor'|'ceiling'){
+    const photo=photoRef.current;if(!photo||smartBusy)return
+    const c=document.createElement('canvas');c.width=Math.min(240,photo.width);c.height=Math.round(photo.height*c.width/photo.width)
+    const ctx=c.getContext('2d')!;ctx.drawImage(photo,0,0,c.width,c.height)
+    const result=detectSurface(ctx.getImageData(0,0,c.width,c.height).data,c.width,c.height,target)
+    const plane=result?.points??[[0,0],[1,0],[1,1],[0,1]]
+    const points=plane.map(([x,y])=>({x:x*photo.width,y:y*photo.height}))
+    const area={...(active??newArea()),points,mask:undefined}
+    const pending={...area,points:[]}
+    setAreas(all=>active?all.map(a=>a.id===active.id?pending:a):[...all,pending]);setActiveId(area.id);setSplit(0);setTool('Corners')
+    setPhotoNotice('Detecting '+target+' locally; review the result.')
+    await smart(photo,{x:(result?.seed.x??.5)*photo.width,y:(result?.seed.y??.5)*photo.height},area,result?.points,target)
+  }
   function suggest(target: 'floor' | 'wall') {
     if (!photoRef.current) return
     const points = suggestPlane(photoRef.current, target)
@@ -618,6 +639,9 @@ export function TileVisualizer({ products }: { products: Product[] }) {
           <div className="rounded-xl border border-border bg-white p-3">
             <p className="mb-2 text-xs font-semibold text-ink">Quick area suggestion</p>
             <div className="grid grid-cols-2 gap-2">
+              <button type="button" disabled={smartBusy} onClick={()=>automatic('floor')} className="rounded-lg bg-brand-strong text-white px-2 py-2.5 text-xs font-semibold">Auto floor</button>
+              <button type="button" disabled={smartBusy} onClick={()=>automatic('wall')} className="rounded-lg bg-brand-strong text-white px-2 py-2.5 text-xs font-semibold">Auto wall</button>
+              <button type="button" disabled={smartBusy} onClick={()=>automatic('ceiling')} className="rounded-lg bg-brand-strong text-white px-2 py-2.5 text-xs font-semibold">Auto ceiling</button>
               <button type="button" onClick={() => suggest('floor')} className="rounded-lg border border-border px-2 py-2.5 text-xs font-semibold text-ink">Suggest floor</button>
               <button type="button" onClick={() => suggest('wall')} className="rounded-lg border border-border px-2 py-2.5 text-xs font-semibold text-ink">Suggest wall</button>
             </div>
