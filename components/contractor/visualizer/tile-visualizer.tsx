@@ -1,13 +1,15 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Camera, Check, Download, ImagePlus, Maximize2, Minimize2, Plus, RotateCcw, ShoppingCart, Trash2, ZoomIn, ZoomOut } from 'lucide-react'
+import { Camera, Download, ImagePlus, Maximize2, Minimize2, Plus, RotateCcw, ShoppingCart, Trash2, ZoomIn, ZoomOut } from 'lucide-react'
 import type { Product } from '@/lib/types'
 import { useCart } from '@/components/contractor/cart/cart-store'
 import { cn } from '@/lib/utils'
 import { drawWarped, orderCorners, pointInQuad, quadAspect, type Pt, type Quad } from './warp'
 import { detectSurface } from './surface-detect.mjs'
 import { isolate } from './mask.mjs'
+import { useContractor } from '@/components/contractor/contractor-store'
+import { ProductGallery } from './product-gallery'
 interface Area {
   id: number
   mask?:HTMLCanvasElement
@@ -88,6 +90,7 @@ function suggestPlane(photo: HTMLCanvasElement, target: 'floor' | 'wall'): Quad 
  */
 export function TileVisualizer({ products }: { products: Product[] }) {
   const { add, quantityOf } = useCart()
+  const { profile } = useContractor()
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const photoRef = useRef<HTMLCanvasElement | null>(null)
@@ -636,25 +639,7 @@ export function TileVisualizer({ products }: { products: Product[] }) {
               ? `Tap the ${['first', 'second', 'third', 'fourth'][active!.points.length]} corner of the wall or floor (${active!.points.length}/4).`
               : 'Drag the white corners to adjust. Tap another area to edit it, or add a new area for a different tile.'}
           </p>
-          <div className="rounded-xl border border-border bg-white p-3">
-            <p className="mb-2 text-xs font-semibold text-ink">Quick area suggestion</p>
-            <div className="grid grid-cols-2 gap-2">
-              <button type="button" disabled={smartBusy} onClick={()=>automatic('floor')} className="rounded-lg bg-brand-strong text-white px-2 py-2.5 text-xs font-semibold">Auto floor</button>
-              <button type="button" disabled={smartBusy} onClick={()=>automatic('wall')} className="rounded-lg bg-brand-strong text-white px-2 py-2.5 text-xs font-semibold">Auto wall</button>
-              <button type="button" disabled={smartBusy} onClick={()=>automatic('ceiling')} className="rounded-lg bg-brand-strong text-white px-2 py-2.5 text-xs font-semibold">Auto ceiling</button>
-              <button type="button" onClick={() => suggest('floor')} className="rounded-lg border border-border px-2 py-2.5 text-xs font-semibold text-ink">Suggest floor</button>
-              <button type="button" onClick={() => suggest('wall')} className="rounded-lg border border-border px-2 py-2.5 text-xs font-semibold text-ink">Suggest wall</button>
-            </div>
-            <p className="mt-2 text-[11px] text-ink-muted">Local edge detection works best on a clear single plane. Manual corners are always available.</p>
-            {photoNotice && <p role="status" className="mt-2 text-xs text-ink">{photoNotice}</p>}
-            {active&&<div className="mt-3 flex flex-wrap gap-2 text-xs">
-            {['Corners','Smart','Auto','Protect','Restore'].map(t=><button key={t} disabled={smartBusy||(placing&&['Protect','Restore'].includes(t))} className={'rounded-lg border p-2 '+(tool===t?'bg-brand-strong text-white':'')} onClick={()=>setTool(t)}>{t}</button>)}
-            <button onClick={()=>{update({mask:undefined});setTool('Corners')}}>Clear mask</button>
-            {tool==='Smart'&&<p className="w-full">Tap a surface. First use downloads free model files; your photo is processed on-device. {smartBusy?'Working…':''}</p>}{tool==='Auto'&&<label>Tap the surface. Colour tolerance {tolerance}<input type="range" min="5" max="110" value={tolerance} onChange={e=>setTolerance(+e.target.value)}/></label>}
-            {['Protect','Restore'].includes(tool)&&<label>Brush size <input type="range" min="2" max="90" value={brush} onChange={e=>setBrush(+e.target.value)}/></label>}
-            <label className="flex w-full items-center gap-2">After<input className="flex-1" type="range" value={split} onChange={e=>setSplit(+e.target.value)}/>Before</label></div>}
-          </div>
-          <div className={fullscreen ? 'fixed inset-0 z-[70] flex flex-col bg-black' : 'relative'}>
+          <div className={fullscreen ? 'fixed inset-0 z-[100] flex flex-col bg-black' : 'sticky top-0 z-10 rounded-xl bg-app-bg'}>
             {fullscreen && (
               <div className="flex items-center gap-2 px-3 pt-[calc(env(safe-area-inset-top)+0.5rem)] pb-2 text-white">
                 <p className="min-w-0 flex-1 text-[12px] leading-snug text-white/85">
@@ -663,7 +648,7 @@ export function TileVisualizer({ products }: { products: Product[] }) {
                 <button
                   type="button"
                   onClick={() => setFullscreen(false)}
-                  className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-white/15 px-3 text-[13px] font-semibold"
+                  className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full bg-white/15 px-3 text-[13px] font-semibold"
                 >
                   <Minimize2 className="size-4" aria-hidden="true" />
                   Done
@@ -679,7 +664,7 @@ export function TileVisualizer({ products }: { products: Product[] }) {
               onPointerCancel={onPointerUp}
               ref={viewportRef}
             >
-              <div className={cn('relative overflow-hidden', fullscreen ? 'flex max-h-full max-w-full' : 'rounded-xl bg-black/5 shadow-[0_1px_4px_rgba(28,35,64,0.12)]')}>
+              <div style={fullscreen ? undefined : { width: `min(100%, calc(52dvh * ${photoSize.w / photoSize.h}))` }} className={cn('relative overflow-hidden', fullscreen ? 'flex max-h-full max-w-full' : 'mx-auto rounded-xl bg-black/5 shadow-[0_1px_4px_rgba(28,35,64,0.12)]')}>
                 <canvas
                   ref={canvasRef}
                   width={photoSize.w}
@@ -688,12 +673,46 @@ export function TileVisualizer({ products }: { products: Product[] }) {
                   className={cn('block', fullscreen ? 'max-h-[calc(100dvh-7rem)] max-w-full object-contain' : 'w-full')}
                   aria-label="Your photo with tiles applied"
                 />
+                {usedProducts.length > 0 && view.scale === 1 && !placing && tool === 'Corners' && (
+                  <div className="pointer-events-none absolute inset-0">
+                    <div className="absolute inset-y-0 w-0.5 bg-white shadow-[0_0_6px_rgba(0,0,0,0.6)]" style={{ left: `${split}%` }} />
+                    {split > 8 && <span className="absolute top-2 left-2 rounded-full bg-black/60 px-2.5 py-1 text-[12px] font-bold text-white">Before</span>}
+                    {split > 0 && split < 92 && <span className="absolute top-2 right-2 rounded-full bg-black/60 px-2.5 py-1 text-[12px] font-bold text-white">After</span>}
+                    <div
+                      role="slider"
+                      tabIndex={0}
+                      aria-label="Compare before and after"
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={Math.round(split)}
+                      style={{ left: `clamp(1.5rem, ${split}%, calc(100% - 1.5rem))` }}
+                      className="pointer-events-auto absolute top-1/2 flex size-12 -translate-x-1/2 -translate-y-1/2 touch-none cursor-ew-resize items-center justify-center rounded-full bg-white text-lg font-bold text-ink shadow-lg focus-visible:outline-4 focus-visible:outline-brand"
+                      onPointerDown={(e) => {
+                        e.stopPropagation()
+                        e.currentTarget.setPointerCapture(e.pointerId)
+                      }}
+                      onPointerMove={(e) => {
+                        if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
+                        e.stopPropagation()
+                        const rect = canvasRef.current!.getBoundingClientRect()
+                        setSplit(Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100)))
+                      }}
+                      onPointerUp={(e) => e.stopPropagation()}
+                      onKeyDown={(e) => {
+                        const by = e.key === 'ArrowRight' ? 5 : e.key === 'ArrowLeft' ? -5 : 0
+                        if (by) setSplit((v) => Math.max(0, Math.min(100, v + by)))
+                      }}
+                    >
+                      <span aria-hidden="true">⇔</span>
+                    </div>
+                  </div>
+                )}
                 <div className="absolute right-2 bottom-2 flex items-center gap-1.5" onPointerDown={(e) => e.stopPropagation()}>
                   {view.scale > 1 && (
                     <button
                       type="button"
                       onClick={() => setView({ scale: 1, x: 0, y: 0 })}
-                      className="h-9 rounded-full bg-black/60 px-2.5 text-[12px] font-bold text-white backdrop-blur"
+                      className="h-11 rounded-full bg-black/60 px-2.5 text-[12px] font-bold text-white backdrop-blur"
                       aria-label="Reset zoom"
                     >
                       {view.scale.toFixed(1)}×
@@ -703,7 +722,7 @@ export function TileVisualizer({ products }: { products: Product[] }) {
                     type="button"
                     onClick={() => zoomBy(1 / 1.5)}
                     disabled={view.scale <= MIN_ZOOM}
-                    className="flex size-9 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur disabled:opacity-40"
+                    className="flex size-11 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur disabled:opacity-40"
                     aria-label="Zoom out"
                   >
                     <ZoomOut className="size-[18px]" />
@@ -712,7 +731,7 @@ export function TileVisualizer({ products }: { products: Product[] }) {
                     type="button"
                     onClick={() => zoomBy(1.5)}
                     disabled={view.scale >= MAX_ZOOM}
-                    className="flex size-9 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur disabled:opacity-40"
+                    className="flex size-11 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur disabled:opacity-40"
                     aria-label="Zoom in"
                   >
                     <ZoomIn className="size-[18px]" />
@@ -721,7 +740,7 @@ export function TileVisualizer({ products }: { products: Product[] }) {
                     <button
                       type="button"
                       onClick={() => setFullscreen(true)}
-                      className="flex size-9 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur"
+                      className="flex size-11 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur"
                       aria-label="Full screen"
                     >
                       <Maximize2 className="size-[18px]" />
@@ -732,6 +751,24 @@ export function TileVisualizer({ products }: { products: Product[] }) {
             </div>
           </div>
 
+          <div className="rounded-xl border border-border bg-white p-3">
+            <p className="mb-2 text-xs font-semibold text-ink">Quick area suggestion</p>
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" disabled={smartBusy} onClick={()=>automatic('floor')} className="rounded-lg bg-brand-strong text-white min-h-12 px-2 py-2.5 text-[13px] font-semibold">Auto floor</button>
+              <button type="button" disabled={smartBusy} onClick={()=>automatic('wall')} className="rounded-lg bg-brand-strong text-white min-h-12 px-2 py-2.5 text-[13px] font-semibold">Auto wall</button>
+              <button type="button" disabled={smartBusy} onClick={()=>automatic('ceiling')} className="rounded-lg bg-brand-strong text-white min-h-12 px-2 py-2.5 text-[13px] font-semibold">Auto ceiling</button>
+              <button type="button" onClick={() => suggest('floor')} className="rounded-lg border border-border min-h-12 px-2 py-2.5 text-[13px] font-semibold text-ink">Suggest floor</button>
+              <button type="button" onClick={() => suggest('wall')} className="rounded-lg border border-border min-h-12 px-2 py-2.5 text-[13px] font-semibold text-ink">Suggest wall</button>
+            </div>
+            <p className="mt-2 text-[11px] text-ink-muted">Local edge detection works best on a clear single plane. Manual corners are always available.</p>
+            {photoNotice && <p role="status" className="mt-2 text-xs text-ink">{photoNotice}</p>}
+            {active&&<div className="mt-3 flex flex-wrap gap-2 text-xs">
+            {['Corners','Smart','Auto','Protect','Restore'].map(t=><button key={t} disabled={smartBusy||(placing&&['Protect','Restore'].includes(t))} className={'min-h-11 rounded-lg border px-3 '+(tool===t?'bg-brand-strong text-white':'')} onClick={()=>setTool(t)}>{t}</button>)}
+            <button className="min-h-11 px-2" onClick={()=>{update({mask:undefined});setTool('Corners')}}>Clear mask</button>
+            {tool==='Smart'&&<p className="w-full">Tap a surface. First use downloads free model files; your photo is processed on-device. {smartBusy?'Working…':''}</p>}{tool==='Auto'&&<label>Tap the surface. Colour tolerance {tolerance}<input type="range" min="5" max="110" value={tolerance} onChange={e=>setTolerance(+e.target.value)}/></label>}
+            {['Protect','Restore'].includes(tool)&&<label>Brush size <input type="range" min="2" max="90" value={brush} onChange={e=>setBrush(+e.target.value)}/></label>}
+            </div>}
+          </div>
           <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Areas">
             {areas.map((a, i) => (
               <button
@@ -741,7 +778,7 @@ export function TileVisualizer({ products }: { products: Product[] }) {
                 aria-selected={a.id === activeId}
                 onClick={() => setActiveId(a.id)}
                 className={cn(
-                  'h-8 rounded-full px-3 text-[12px] font-semibold',
+                  'min-h-11 rounded-full px-4 text-[13px] font-semibold',
                   a.id === activeId ? 'bg-brand-strong text-white' : 'border border-border bg-white text-ink',
                 )}
               >
@@ -749,7 +786,7 @@ export function TileVisualizer({ products }: { products: Product[] }) {
                 {a.points.length < 4 ? ' · placing' : ''}
               </button>
             ))}
-            <button type="button" onClick={addArea} className="inline-flex h-8 items-center gap-1 rounded-full border border-dashed border-brand/50 px-3 text-[12px] font-semibold text-brand">
+            <button type="button" onClick={addArea} className="inline-flex min-h-11 items-center gap-1 rounded-full border border-dashed border-brand/50 px-3 text-[12px] font-semibold text-brand">
               <Plus className="size-3.5" aria-hidden="true" />
               Add area
             </button>
@@ -758,30 +795,7 @@ export function TileVisualizer({ products }: { products: Product[] }) {
           {active && (
             <section className="flex flex-col gap-3 rounded-xl bg-white p-3.5 shadow-[0_1px_3px_rgba(28,35,64,0.08)]">
               <p className="text-[13px] font-semibold text-ink">Tile for this area</p>
-              <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
-                {products.map((p) => {
-                  const selected = p.id === active.productId
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => update({ productId: p.id })}
-                      aria-pressed={selected}
-                      className={cn('w-20 shrink-0 rounded-lg border-2 p-1 text-left', selected ? 'border-brand' : 'border-transparent')}
-                    >
-                      <span className="relative block aspect-square overflow-hidden rounded-md bg-app-bg">
-                        <img src={p.texture} alt="" className="size-full object-cover" />
-                        {selected && (
-                          <span className="absolute top-1 right-1 flex size-4 items-center justify-center rounded-full bg-brand text-white">
-                            <Check className="size-3" aria-hidden="true" />
-                          </span>
-                        )}
-                      </span>
-                      <span className="mt-1 line-clamp-2 block text-[10px] leading-tight font-medium text-ink">{p.name}</span>
-                    </button>
-                  )
-                })}
-              </div>
+              <ProductGallery products={products} value={active.productId} storageKey={`rc_studio_tiles_v1_${profile.id}`} onPick={(productId) => update({ productId })} />
 
               <label className="text-[12px] font-medium text-ink-muted">
                 Tile size: {active.tilesAcross} tiles across
@@ -799,15 +813,15 @@ export function TileVisualizer({ products }: { products: Product[] }) {
                 <input type="range" min={0} max={0.9} step={0.05} value={lighting} onChange={(e) => setLighting(Number(e.target.value))} className="mt-1 w-full accent-brand" />
               </label>
               <div className="flex flex-wrap items-center gap-2">
-                <label className="inline-flex h-8 items-center gap-2 rounded-full border border-border px-3 text-[12px] font-medium text-ink">
+                <label className="inline-flex min-h-11 items-center gap-2 rounded-full border border-border px-3 text-[12px] font-medium text-ink">
                   <input type="checkbox" checked={active.grout} onChange={(e) => update({ grout: e.target.checked })} className="accent-brand" />
                   Grout lines
                 </label>
-                <button type="button" onClick={() => {setTool('Corners');update({points:[],mask:undefined})}} className="inline-flex h-8 items-center gap-1 rounded-full border border-border px-3 text-[12px] font-medium text-ink">
+                <button type="button" onClick={() => {setTool('Corners');update({points:[],mask:undefined})}} className="inline-flex min-h-11 items-center gap-1 rounded-full border border-border px-3 text-[12px] font-medium text-ink">
                   <RotateCcw className="size-3.5" aria-hidden="true" />
                   Redo corners
                 </button>
-                <button type="button" onClick={removeArea} className="inline-flex h-8 items-center gap-1 rounded-full border border-border px-3 text-[12px] font-medium text-danger">
+                <button type="button" onClick={removeArea} className="inline-flex min-h-11 items-center gap-1 rounded-full border border-border px-3 text-[12px] font-medium text-danger">
                   <Trash2 className="size-3.5" aria-hidden="true" />
                   Remove area
                 </button>
@@ -816,7 +830,7 @@ export function TileVisualizer({ products }: { products: Product[] }) {
           )}
 
           <div className="grid grid-cols-2 gap-2">
-            <button type="button" onClick={() => fileRef.current?.click()} className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border border-border bg-white text-[13px] font-semibold text-ink">
+            <button type="button" onClick={() => fileRef.current?.click()} className="inline-flex min-h-12 items-center justify-center gap-1.5 rounded-lg border border-border bg-white text-[13px] font-semibold text-ink">
               <ImagePlus className="size-4" aria-hidden="true" />
               Change photo
             </button>
@@ -824,7 +838,7 @@ export function TileVisualizer({ products }: { products: Product[] }) {
               type="button"
               onClick={download}
               disabled={usedProducts.length === 0}
-              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border border-border bg-white text-[13px] font-semibold text-ink disabled:opacity-50"
+              className="inline-flex min-h-12 items-center justify-center gap-1.5 rounded-lg border border-border bg-white text-[13px] font-semibold text-ink disabled:opacity-50"
             >
               <Download className="size-4" aria-hidden="true" />
               Save image
@@ -834,7 +848,7 @@ export function TileVisualizer({ products }: { products: Product[] }) {
             <button
               type="button"
               onClick={addToCart}
-              className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-brand-strong text-sm font-semibold text-white"
+              className="inline-flex min-h-14 items-center justify-center gap-2 rounded-xl bg-brand-strong text-sm font-semibold text-white"
             >
               <ShoppingCart className="size-4" aria-hidden="true" />
               {added ? 'Added to cart' : `Add ${usedProducts.length === 1 ? 'this tile' : `these ${usedProducts.length} tiles`} to cart`}

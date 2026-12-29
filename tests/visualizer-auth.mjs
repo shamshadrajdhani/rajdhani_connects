@@ -45,22 +45,33 @@ try{
  const android=await login('studio-ci-1',devices['Pixel 7'])
  const p=android.page
  const click=async(locator)=>{await locator.evaluate(el=>el.scrollIntoView({block:'center',inline:'nearest'}));await locator.click()}
- await p.getByRole('button',{name:'Tiles / stone'}).click()
+ const tab=async name=>{const b=p.getByRole('navigation',{name:'Studio tools'}).getByRole('button',{name});if(await b.getAttribute('aria-pressed')!=='true')await b.click()}
+ // Full screen keeps the same canvas, so the camera and finishes are not rebuilt.
+ await p.getByRole('button',{name:'Reset camera'}).waitFor({timeout:60000})
+ await p.evaluate(()=>{document.querySelector('[data-studio] canvas').dataset.kept='yes'})
+ await p.getByRole('button',{name:'Full screen',exact:true}).click();await p.locator('main[data-fullscreen]').waitFor()
+ await p.getByRole('button',{name:'Exit full screen'}).click();await p.locator('main:not([data-fullscreen])').waitFor()
+ assert.equal(await p.locator('canvas[data-kept=yes]').count(),1,'fullscreen must keep the 3D canvas')
+ await tab('Tiles');await p.getByRole('button',{name:'Tiles / stone'}).click()
  await p.getByRole('textbox',{name:'Search catalogue'}).fill('Studio CI Marble')
- await p.getByRole('button',{name:/Studio CI Marble/}).click()
+ await p.getByRole('button',{name:/^Studio CI Marble/}).click()
+ await p.waitForTimeout(500);await p.getByRole('button',{name:'Undo'}).click();await p.getByRole('button',{name:'Redo'}).click()
+ for(const size of ['full','half','peek']){if(size==='full')await p.getByRole('button',{name:'Make panel bigger'}).click();else await p.getByRole('button',{name:'Make panel smaller'}).click();await p.locator('[data-sheet='+size+']').waitFor()}
+ await tab('Settings')
  await click(p.getByRole('button',{name:'Save with store'}))
  await p.getByText('Saved with store',{exact:true}).waitFor({timeout:30000});console.log('Store save succeeded')
  const [[row]]=await db.query("SELECT d.payload FROM rc_studio_designs d JOIN contractor_credentials c ON c.contractor_id=d.contractor_id WHERE c.username='studio-ci-1'")
  assert.ok(row,'shared design persisted');assert.equal(JSON.parse(row.payload).finishes.floor.productId,String(sku.insertId))
- await p.reload();await p.getByRole('button',{name:'Restore',exact:true}).waitFor({timeout:30000});await click(p.getByRole('button',{name:'Restore',exact:true}));console.log('Store restore succeeded')
+ await p.reload();await tab('Settings');await p.getByRole('button',{name:'Restore',exact:true}).waitFor({timeout:30000});await click(p.getByRole('button',{name:'Restore',exact:true}));console.log('Store restore succeeded')
  await mkdir('visualizer-test-output',{recursive:true});await p.screenshot({path:'visualizer-test-output/android-contract.png'})
  // A separate iPhone-sized Chromium profile verifies real authentication and account isolation.
  const ios=await login('studio-ci-2',devices['iPhone 13'])
+ await ios.page.getByRole('button',{name:'Settings',exact:true}).click()
  assert.equal(await ios.page.getByRole('button',{name:'Restore',exact:true}).count(),0)
  await ios.page.screenshot({path:'visualizer-test-output/iphone-contract.png'})
  await ios.context.close()
  // Live camera fallback uses an actual fake-media stream in Chromium, not physical motion tracking.
- await click(p.getByRole('button',{name:'Live camera preview'}))
+ await tab('Tiles');await click(p.getByRole('button',{name:'Live camera preview'}))
  await p.getByText(/Tap four surface corners/).waitFor({timeout:20000})
  await click(p.getByRole('button',{name:'Close camera'}));console.log('Fake camera opened and closed')
  const admin=await browser.newPage({viewport:{width:1280,height:800}})
@@ -80,7 +91,7 @@ try{
  for(let i=0;i<20;i++){const [[v]]=await db.execute("SELECT payload FROM rc_studio_settings WHERE kind='sku' AND item_id=?",[sku.insertId]);if(v){persisted=JSON.parse(v.payload);break}await new Promise(r=>setTimeout(r,500))}
  assert.equal(persisted?.price,525);assert.equal(persisted?.stock,12)
  await admin.screenshot({path:'visualizer-test-output/admin-spec.png'})
- await p.reload();await click(p.getByRole('button',{name:'Remove shared copy'}));await p.getByText('Removed shared copy',{exact:true}).waitFor({timeout:30000})
+ await p.reload();await tab('Settings');await click(p.getByRole('button',{name:'Remove shared copy'}));await p.getByText('Removed shared copy',{exact:true}).waitFor({timeout:30000})
  const [[count]]=await db.query("SELECT COUNT(*) n FROM rc_studio_designs");assert.equal(Number(count.n),0)
  console.log('Actual login, guest redirect, account isolation, DB save/restore/remove, admin SKU edit and simulated mobile camera passed')
 }finally{await browser?.close();child.kill();await db.end()}
