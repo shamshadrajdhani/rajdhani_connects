@@ -1,0 +1,98 @@
+'use client'
+
+import { useState, useTransition } from 'react'
+import { useRouter } from 'next/navigation'
+import { Check, Loader2 } from 'lucide-react'
+import { recordPaymentAction } from '@/app/admin/(panel)/retail-actions'
+import { formatINR } from '@/lib/retail/money'
+import { PAYMENT_METHOD_LABELS, type PaymentMethod } from '@/lib/retail/types'
+import { goldBtn, inputCls, selectCls } from './form-ui'
+
+export function PaymentForm({
+  customerId,
+  invoices,
+}: {
+  customerId: number
+  invoices: { id: number; invoiceNumber: string; balanceAmount: number }[]
+}) {
+  const router = useRouter()
+  const [amount, setAmount] = useState('')
+  const [invoiceId, setInvoiceId] = useState('')
+  const [method, setMethod] = useState<PaymentMethod>('cash')
+  const [note, setNote] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [message, setMessage] = useState<string | null>(null)
+  const [saving, start] = useTransition()
+  const total = invoices.reduce((sum, inv) => sum + inv.balanceAmount, 0)
+
+  function submit() {
+    setError(null)
+    setMessage(null)
+    if (!amount || Number(amount) <= 0) {
+      setError('राशि लिखें')
+      return
+    }
+    start(async () => {
+      const result = await recordPaymentAction({ customerId, invoiceId: invoiceId || null, amount, method, note })
+      if (!result.ok) {
+        setError(result.error)
+        return
+      }
+      setMessage(`${formatINR(Number(result.appliedPaise) / 100)} जमा दर्ज हो गया`)
+      setAmount('')
+      setNote('')
+      router.refresh()
+    })
+  }
+
+  if (invoices.length === 0) {
+    return <p className="rounded-2xl border border-dashed border-lux-line px-4 py-5 text-center text-[14px] text-lux-muted">कोई बकाया नहीं — कुछ लेना बाकी नहीं है।</p>
+  }
+
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="text-[14px] font-semibold text-lux-muted">कुल बकाया: <span className="text-[18px] font-extrabold text-lux-rose">{formatINR(total)}</span></p>
+      <div className="grid grid-cols-2 gap-3">
+        <label className="flex flex-col gap-1.5">
+          <span className="text-[14px] font-bold text-lux-ink">कितने पैसे मिले (₹)</span>
+          <input className={inputCls + ' h-16 text-[24px] font-extrabold tabular-nums'} inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0" />
+        </label>
+        <label className="flex flex-col gap-1.5">
+          <span className="text-[14px] font-bold text-lux-ink">किस बिल में?</span>
+          <select className={selectCls + ' h-16'} value={invoiceId} onChange={(e) => setInvoiceId(e.target.value)}>
+            <option value="">पुराने बिल से पहले</option>
+            {invoices.map((inv) => (
+              <option key={inv.id} value={inv.id}>{inv.invoiceNumber} — बाकी {formatINR(inv.balanceAmount)}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {[500, 1000, 2000, 5000].map((n) => (
+          <button key={n} type="button" onClick={() => setAmount(String((Number(amount) || 0) + n))} className="min-h-11 rounded-2xl border border-lux-line bg-lux-card px-4 text-[14px] font-bold text-lux-ink hover:bg-lux-gold-soft">+₹{n}</button>
+        ))}
+        <button type="button" onClick={() => setAmount(String(total))} className="min-h-11 rounded-2xl bg-lux-green-soft px-4 text-[14px] font-bold text-lux-green">पूरा बाकी</button>
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <label className="flex flex-col gap-1.5">
+          <span className="text-[14px] font-bold text-lux-ink">कैसे मिले?</span>
+          <select className={selectCls} value={method} onChange={(e) => setMethod(e.target.value as PaymentMethod)}>
+            {(Object.keys(PAYMENT_METHOD_LABELS) as PaymentMethod[]).map((m) => (
+              <option key={m} value={m}>{PAYMENT_METHOD_LABELS[m]}</option>
+            ))}
+          </select>
+        </label>
+        <label className="flex flex-col gap-1.5">
+          <span className="text-[14px] font-bold text-lux-ink">नोट</span>
+          <input className={inputCls} value={note} onChange={(e) => setNote(e.target.value)} placeholder="वैकल्पिक" />
+        </label>
+      </div>
+      {error ? <p role="alert" className="rounded-2xl bg-lux-rose-soft px-4 py-2.5 text-[14px] font-bold text-lux-rose">{error}</p> : null}
+      {message ? <p role="status" className="rounded-2xl bg-lux-green-soft px-4 py-2.5 text-[14px] font-bold text-lux-green">{message}</p> : null}
+      <button type="button" onClick={submit} disabled={saving} className={goldBtn + ' self-start'}>
+        {saving ? <Loader2 className="size-5 animate-spin" aria-hidden="true" /> : <Check className="size-5" aria-hidden="true" />}
+        {saving ? 'दर्ज हो रहा है…' : 'पैसे जमा करें'}
+      </button>
+    </div>
+  )
+}
