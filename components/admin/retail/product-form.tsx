@@ -3,6 +3,7 @@
 import { useRef, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { ImagePlus, Loader2, Save, Trash2 } from 'lucide-react'
+import { feetFromMm, isAreaMaterial, areaRateFor } from '@/lib/retail/units'
 import { PRICING_UNITS, UNIT_LABELS, type CategoryCard, type PricingUnit, type RetailProduct } from '@/lib/retail/types'
 import { saveProductAction, uploadRetailImageAction } from '@/app/admin/(panel)/retail-actions'
 import { Field, SectionCard, goldBtn, inputCls, primaryBtn, selectCls, secondaryBtn, textareaCls } from './form-ui'
@@ -30,14 +31,15 @@ export function ProductForm({
     material: initial?.material ?? '',
     colour: initial?.colour ?? '',
     finish: initial?.finish ?? '',
-    thicknessMm: initial?.thicknessMm ?? '',
+    thicknessFt: feetFromMm(initial?.thicknessMm),
     purchasePrice: initial?.purchasePrice ?? '',
     sellingPrice: initial?.sellingPrice ?? '',
     pricingUnit: initial?.pricingUnit ?? 'piece',
     piecesPerBox: initial?.piecesPerBox ?? '',
     coveragePerBoxSqft: initial?.coveragePerBoxSqft ?? '',
-    tileWidthMm: initial?.tileWidthMm ?? '',
-    tileHeightMm: initial?.tileHeightMm ?? '',
+    sizeWidthFt: initial?.sizeWidthFt ?? feetFromMm(initial?.tileWidthMm),
+    sizeHeightFt: initial?.sizeHeightFt ?? feetFromMm(initial?.tileHeightMm),
+    areaRateSqft: initial?.areaRateSqft ?? '',
     stockQty: '',
     minStock: initial?.minStock ?? '',
     taxRatePct: initial?.taxRatePct ?? '',
@@ -73,11 +75,18 @@ export function ProductForm({
     }
   }
 
+  const category = categories.find(c => String(c.id) === String(state.categoryId))
+  const areaProduct = (!['kg','bag','rft','rm'].includes(String(state.pricingUnit)) && isAreaMaterial(category?.name, category?.hindiName, category?.slug, state.name, state.hindiName, state.material)) || ['sqft','sqm'].includes(String(state.pricingUnit)) || state.areaRateSqft !== ''
   function submit() {
     setError(null)
     setMessage(null)
     startSaving(async () => {
       const payload: Record<string, unknown> = { ...state }
+      if (areaProduct && state.areaRateSqft === '' && !initial) { setError('प्रति वर्ग फुट भाव भरें'); return }
+      payload.thicknessMm=state.thicknessFt===''?null:Math.round(Number(state.thicknessFt)*304.8)
+      if (initial && initial.sizeWidthFt == null && state.sizeWidthFt === feetFromMm(initial.tileWidthMm)) { delete payload.sizeWidthFt; payload.tileWidthMm = initial.tileWidthMm }
+      if (initial && initial.sizeHeightFt == null && state.sizeHeightFt === feetFromMm(initial.tileHeightMm)) { delete payload.sizeHeightFt; payload.tileHeightMm = initial.tileHeightMm }
+      if (initial && state.areaRateSqft === '' && initial.areaRateSqft == null) delete payload.areaRateSqft
       if (initial?.id) payload.id = initial.id
       const result = await saveProductAction(payload)
       if (!result.ok) {
@@ -122,10 +131,10 @@ export function ProductForm({
 
       <SectionCard title="भाव और पैकिंग" subtitle="बिल का रेट यहीं से आता है">
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
-          <Field label="बिक्री भाव (₹ प्रति यूनिट)">
+          {areaProduct ? <Field label="बिक्री भाव (₹ प्रति वर्ग फुट)" hint={initial && initial.areaRateSqft == null ? `पुराना भाव: ₹${Number(areaRateFor({...initial,areaBilling:true},initial.sellingPrice) ?? 0).toFixed(2)}/वर्ग फुट` : undefined}><input className={inputCls} inputMode="decimal" value={String(state.areaRateSqft)} onChange={e=>set('areaRateSqft',e.target.value)} placeholder="27"/></Field> : <Field label="बिक्री भाव (₹ प्रति यूनिट)">
             <input className={inputCls} inputMode="decimal" value={String(state.sellingPrice)} onChange={(e) => set('sellingPrice', e.target.value)} placeholder="85" />
-          </Field>
-          <Field label="बिक्री की इकाई">
+          </Field>}
+          <Field label="स्टॉक की इकाई">
             <select className={selectCls} value={String(state.pricingUnit)} onChange={(e) => set('pricingUnit', e.target.value as PricingUnit)}>
               {PRICING_UNITS.map((u) => (
                 <option key={u} value={u}>
@@ -141,7 +150,7 @@ export function ProductForm({
             <input className={inputCls} inputMode="numeric" value={String(state.piecesPerBox)} onChange={(e) => set('piecesPerBox', e.target.value)} placeholder="4" />
           </Field>
           <Field label="एक बॉक्स में वर्ग फुट" hint="खाली छोड़ें तो नाप से अपने आप बनेगा">
-            <input className={inputCls} inputMode="decimal" value={String(state.coveragePerBoxSqft)} onChange={(e) => set('coveragePerBoxSqft', e.target.value)} placeholder="16" />
+            {Number(state.sizeWidthFt)>0&&Number(state.sizeHeightFt)>0&&Number(state.piecesPerBox)>0?<p className="font-extrabold text-lg">{Number(state.sizeWidthFt)*Number(state.sizeHeightFt)*Number(state.piecesPerBox)} वर्ग फुट</p>:<input className={inputCls} inputMode="decimal" value={String(state.coveragePerBoxSqft)} onChange={(e) => set('coveragePerBoxSqft', e.target.value)} placeholder="16" />}
           </Field>
           <Field label="GST %">
             <input className={inputCls} inputMode="decimal" value={String(state.taxRatePct)} onChange={(e) => set('taxRatePct', e.target.value)} placeholder="18" />
@@ -156,20 +165,20 @@ export function ProductForm({
           </Field>
         </div>
         <div className="mt-4 rounded-2xl bg-lux-gold-soft px-4 py-3 text-[13px] font-semibold leading-relaxed text-lux-ink">
-          उदाहरण: 2×2 फुट टाइल = 4 वर्ग फुट। एक बॉक्स में 4 नग = 16 वर्ग फुट। भाव ₹800 प्रति बॉक्स लिखें, तो 10 बॉक्स का बिल अपने आप ₹8,000 बनेगा।
+          उदाहरण: 2×2 फुट टाइल = 4 वर्ग फुट। एक बॉक्स में 4 नग = 16 वर्ग फुट। भाव ₹27 प्रति वर्ग फुट हो तो 16 वर्ग फुट का बिल ₹432 होगा।
         </div>
       </SectionCard>
 
       <SectionCard title="नाप (टाइल / स्लैब के लिए)">
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-          <Field label="लंबाई (मिमी)">
-            <input className={inputCls} inputMode="numeric" value={String(state.tileWidthMm)} onChange={(e) => set('tileWidthMm', e.target.value)} placeholder="600" />
+          <Field label="लंबाई (फीट)">
+            <input className={inputCls} inputMode="decimal" value={String(state.sizeWidthFt)} onChange={(e) => set('sizeWidthFt', e.target.value)} placeholder="2" />
           </Field>
-          <Field label="चौड़ाई (मिमी)">
-            <input className={inputCls} inputMode="numeric" value={String(state.tileHeightMm)} onChange={(e) => set('tileHeightMm', e.target.value)} placeholder="600" />
+          <Field label="चौड़ाई (फीट)">
+            <input className={inputCls} inputMode="decimal" value={String(state.sizeHeightFt)} onChange={(e) => set('sizeHeightFt', e.target.value)} placeholder="4" />
           </Field>
-          <Field label="मोटाई (मिमी)">
-            <input className={inputCls} inputMode="numeric" value={String(state.thicknessMm)} onChange={(e) => set('thicknessMm', e.target.value)} placeholder="9" />
+          <Field label="मोटाई (फीट)">
+            <input className={inputCls} inputMode="decimal" value={String(state.thicknessFt)} onChange={(e) => set('thicknessFt', e.target.value)} placeholder="0.03" />
           </Field>
           <Field label="फिनिश">
             <input className={inputCls} value={String(state.finish)} onChange={(e) => set('finish', e.target.value)} placeholder="Glossy / Matt" />

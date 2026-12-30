@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { convertQuantity } from '@/lib/retail/units'
+import { convertQuantity, isAreaMaterial, MM_PER_FT } from '@/lib/retail/units'
 import { isPricingUnit, PRICING_UNITS, type CategoryCard, type PricingUnit, type RetailProduct } from '@/lib/retail/types'
 import { checkUnassignedReduction } from './retail-lots'
 import { writeAudit } from './audit'
@@ -72,6 +72,10 @@ export function mapProductRow(row: ProductRow): RetailProduct {
     pricingUnit: pricingUnitOf(row.pricing_unit),
     piecesPerBox: row.pieces_per_box,
     coveragePerBoxSqft: row.coverage_per_box == null ? null : n(row.coverage_per_box),
+    sizeWidthFt: row.size_width_ft == null ? null : n(row.size_width_ft),
+    sizeHeightFt: row.size_height_ft == null ? null : n(row.size_height_ft),
+    areaRateSqft: row.area_rate_sqft == null ? null : n(row.area_rate_sqft),
+    areaBilling: !['kg','bag','rft','rm'].includes(row.pricing_unit) && isAreaMaterial(row.category_name, row.name, row.hindi_name, row.material),
     tileWidthMm: row.tile_width_mm,
     tileHeightMm: row.tile_height_mm,
     stockQty: n(row.stock_qty),
@@ -124,6 +128,9 @@ export async function listProducts(options: { categoryId?: number; includeInacti
 }
 
 type VariantRow = {
+  size_width_ft?: string | number | null
+  size_height_ft?: string | number | null
+  area_rate_sqft?: string | number | null
   id: number
   product_id: number
   label: string
@@ -151,6 +158,9 @@ export interface ProductVariant {
   label: string
   lengthMm: number | null
   widthMm: number | null
+  sizeWidthFt: number | null
+  sizeHeightFt: number | null
+  areaRateSqft: number | null
   thicknessMm: number | null
   finish: string | null
   colour: string | null
@@ -173,6 +183,9 @@ export async function listVariants(productId: number): Promise<ProductVariant[]>
     label: v.label,
     lengthMm: v.length_mm,
     widthMm: v.width_mm,
+    sizeWidthFt: v.size_width_ft == null ? null : n(v.size_width_ft),
+    sizeHeightFt: v.size_height_ft == null ? null : n(v.size_height_ft),
+    areaRateSqft: v.area_rate_sqft == null ? null : n(v.area_rate_sqft),
     thicknessMm: v.thickness_mm,
     finish: v.finish,
     colour: v.colour,
@@ -209,8 +222,12 @@ export async function listSellableProducts(): Promise<RetailProduct[]> {
     for (const v of byProduct.get(product.id) ?? []) {
       const spec = {
         pricingUnit: pricingUnitOf(v.pricing_unit),
+        areaBilling: !['kg','bag','rft','rm'].includes(v.pricing_unit) && product.areaBilling,
         piecesPerBox: v.pieces_per_box,
         coveragePerBoxSqft: v.coverage_per_box == null ? null : n(v.coverage_per_box),
+        sizeWidthFt: v.size_width_ft == null ? (v.length_mm == null ? product.sizeWidthFt : null) : n(v.size_width_ft),
+        sizeHeightFt: v.size_height_ft == null ? (v.width_mm == null ? product.sizeHeightFt : null) : n(v.size_height_ft),
+        areaRateSqft: v.area_rate_sqft == null ? null : n(v.area_rate_sqft),
         tileWidthMm: v.length_mm ?? product.tileWidthMm,
         tileHeightMm: v.width_mm ?? product.tileHeightMm,
       }
@@ -276,6 +293,9 @@ export const productInputSchema = z.object({
   pricingUnit: pricingUnitSchema,
   piecesPerBox: optionalNumber({ min: 1, max: 100_000, int: true }),
   coveragePerBoxSqft: optionalNumber({ min: 0, max: 1_000_000 }),
+  sizeWidthFt: optionalNumber({ min: 0.0001, max: 164 }).optional(),
+  sizeHeightFt: optionalNumber({ min: 0.0001, max: 164 }).optional(),
+  areaRateSqft: optionalNumber({ min: 0, max: 100_000_000 }).optional(),
   tileWidthMm: optionalNumber({ min: 0, max: 50_000, int: true }),
   tileHeightMm: optionalNumber({ min: 0, max: 50_000, int: true }),
   minStock: optionalNumber({ min: 0, max: 1_000_000_000 }),
@@ -295,6 +315,9 @@ export async function saveProduct(admin: Admin, id: number | null, input: Produc
   const category = await queryOne<{ id: number }>('SELECT id FROM product_categories WHERE id = ?', [input.categoryId])
   if (!category) return { ok: false, error: 'श्रेणी नहीं मिली' }
 
+  const area = convertQuantity(1, input.pricingUnit, 'sqft', { ...input })
+  if (input.areaRateSqft != null && !area.ok) return {ok:false,error:'वर्ग फुट के भाव के लिए पहले नाप और पैकिंग भरें'}
+  const sellingPrice = input.areaRateSqft != null && area.ok ? Math.round(input.areaRateSqft * area.qty * 100) / 100 : input.sellingPrice
   const fields = {
     category_id: input.categoryId,
     name: input.name,
@@ -308,12 +331,12 @@ export async function saveProduct(admin: Admin, id: number | null, input: Produc
     finish: input.finish,
     thickness_mm: input.thicknessMm,
     purchase_price: input.purchasePrice,
-    selling_price: input.sellingPrice,
+    selling_price: sellingPrice,
     pricing_unit: input.pricingUnit,
     pieces_per_box: input.piecesPerBox,
     coverage_per_box: input.coveragePerBoxSqft,
-    tile_width_mm: input.tileWidthMm,
-    tile_height_mm: input.tileHeightMm,
+    tile_width_mm: input.sizeWidthFt === undefined ? input.tileWidthMm : input.sizeWidthFt == null ? null : Math.round(input.sizeWidthFt * MM_PER_FT),
+    tile_height_mm: input.sizeHeightFt === undefined ? input.tileHeightMm : input.sizeHeightFt == null ? null : Math.round(input.sizeHeightFt * MM_PER_FT),
     min_stock: input.minStock ?? 0,
     tax_rate: input.taxRatePct,
     image_url: input.imageUrl,
@@ -329,7 +352,7 @@ export async function saveProduct(admin: Admin, id: number | null, input: Produc
     // Inventory is stored in the current pricing unit. Never reinterpret posted stock.
     const changed = existing.pricing_unit !== input.pricingUnit || Number(existing.pieces_per_box ?? 0) !== Number(input.piecesPerBox ?? 0) || Number(existing.coverage_per_box ?? 0) !== Number(input.coveragePerBoxSqft ?? 0)
     if (changed && (Number(existing.stock_qty) !== 0 || await queryOne('SELECT id FROM inventory_movements WHERE product_id = ? AND variant_id IS NULL LIMIT 1', [id], conn))) return { ok: false as const, error: 'स्टॉक या पुराने लेनदेन वाले सामान की इकाई/पैकिंग सीधे नहीं बदल सकते। नई वैरिएंट बनाएं।' }
-    const changes = { ...fields, ...(input.schemeLabel !== undefined ? { scheme_label: input.schemeLabel } : {}), ...(input.displayOrder !== undefined ? { display_order: input.displayOrder } : {}) }
+    const changes = { ...fields, ...(input.sizeWidthFt !== undefined ? {size_width_ft: input.sizeWidthFt} : {}), ...(input.sizeHeightFt !== undefined ? {size_height_ft: input.sizeHeightFt} : {}), ...(input.areaRateSqft !== undefined ? {area_rate_sqft: input.areaRateSqft} : {}), ...(input.schemeLabel !== undefined ? { scheme_label: input.schemeLabel } : {}), ...(input.displayOrder !== undefined ? { display_order: input.displayOrder } : {}) }
     const keys = Object.keys(changes)
     await execute(`UPDATE products SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, [...Object.values(changes), id], conn)
     await writeAudit({ actorType: 'admin', actorId: admin.adminId, action: 'product.update', entityType: 'product', entityId: id, summary: `Product updated: ${input.name}` }, conn)
@@ -345,6 +368,7 @@ export async function saveProduct(admin: Admin, id: number | null, input: Produc
       conn,
     )
     const productId = Number(result.insertId)
+    await execute('UPDATE products SET size_width_ft=?, size_height_ft=?, area_rate_sqft=? WHERE id=?', [input.sizeWidthFt ?? null, input.sizeHeightFt ?? null, input.areaRateSqft ?? null, productId], conn)
     if (openingStock > 0) {
       await execute(
         "INSERT INTO inventory_movements (product_id, movement_type, quantity, unit, reference_type, note, created_by_admin_id) VALUES (?, 'adjustment_in', ?, ?, 'opening', ?, ?)",
@@ -389,6 +413,9 @@ export const variantInputSchema = z.object({
   pricingUnit: pricingUnitSchema,
   piecesPerBox: optionalNumber({ min: 1, max: 100_000, int: true }),
   coveragePerBoxSqft: optionalNumber({ min: 0, max: 1_000_000 }),
+  sizeWidthFt: optionalNumber({ min: 0.0001, max: 164 }).optional(),
+  sizeHeightFt: optionalNumber({ min: 0.0001, max: 164 }).optional(),
+  areaRateSqft: optionalNumber({ min: 0, max: 100_000_000 }).optional(),
   minStock: optionalNumber({ min: 0, max: 1_000_000_000 }),
   stockQty: optionalNumber({ min: 0, max: 1_000_000_000 }),
   status: z.enum(['active', 'inactive']).default('active'),
@@ -398,7 +425,10 @@ export type VariantInput = z.infer<typeof variantInputSchema>
 export async function saveVariant(admin: Admin, productId: number, variantId: number | null, input: VariantInput): Promise<{ ok: true; id: number } | { ok: false; error: string }> {
   const vendor = await queryOne<{ id: number }>('SELECT id FROM products WHERE id = ?', [productId])
   if (!vendor) return { ok: false, error: 'प्रोडक्ट नहीं मिला' }
-  const values = [input.label, input.lengthMm, input.widthMm, input.thicknessMm, input.finish, input.colour, input.imageUrl, input.purchasePrice, input.sellingPrice, input.pricingUnit, input.piecesPerBox, input.coveragePerBoxSqft, input.minStock ?? 0, input.status]
+  const area = convertQuantity(1, input.pricingUnit, 'sqft', { ...input, tileWidthMm: input.lengthMm, tileHeightMm: input.widthMm })
+  if (input.areaRateSqft != null && !area.ok) return {ok:false,error:'वर्ग फुट के भाव के लिए पहले नाप और पैकिंग भरें'}
+  const sellingPrice = input.areaRateSqft != null && area.ok ? Math.round(input.areaRateSqft * area.qty * 100) / 100 : input.sellingPrice
+  const values = [input.label, input.sizeWidthFt === undefined ? input.lengthMm : input.sizeWidthFt == null ? null : Math.round(input.sizeWidthFt * MM_PER_FT), input.sizeHeightFt === undefined ? input.widthMm : input.sizeHeightFt == null ? null : Math.round(input.sizeHeightFt * MM_PER_FT), input.thicknessMm, input.finish, input.colour, input.imageUrl, input.purchasePrice, sellingPrice, input.pricingUnit, input.piecesPerBox, input.coveragePerBoxSqft, input.minStock ?? 0, input.status]
   if (variantId) return withTransaction(async (conn) => {
     const existing = await queryOne<{ pricing_unit: string; stock_qty: number; pieces_per_box: number | null; coverage_per_box: number | null }>('SELECT pricing_unit, stock_qty, pieces_per_box, coverage_per_box FROM product_variants WHERE id = ? AND product_id = ? FOR UPDATE', [variantId, productId], conn)
     if (!existing) return { ok: false as const, error: 'वैरिएंट नहीं मिला' }
@@ -408,6 +438,9 @@ export async function saveVariant(admin: Admin, productId: number, variantId: nu
       `UPDATE product_variants SET label = ?, length_mm = ?, width_mm = ?, thickness_mm = ?, finish = ?, colour = ?, image_url = ?, purchase_price = ?, selling_price = ?, pricing_unit = ?, pieces_per_box = ?, coverage_per_box = ?, min_stock = ?, status = ? WHERE id = ? AND product_id = ?`,
       [...values, variantId, productId], conn,
     )
+    if (input.sizeWidthFt !== undefined) await execute('UPDATE product_variants SET size_width_ft=? WHERE id=?', [input.sizeWidthFt, variantId], conn)
+    if (input.sizeHeightFt !== undefined) await execute('UPDATE product_variants SET size_height_ft=? WHERE id=?', [input.sizeHeightFt, variantId], conn)
+    if (input.areaRateSqft !== undefined) await execute('UPDATE product_variants SET area_rate_sqft=? WHERE id=?', [input.areaRateSqft, variantId], conn)
     if (res.affectedRows === 0) return { ok: false as const, error: 'वेरिएंट नहीं मिला' }
     await writeAudit({ actorType: 'admin', actorId: admin.adminId, action: 'variant.update', entityType: 'product_variant', entityId: variantId, summary: `Variant updated: ${input.label}` }, conn)
     return { ok: true as const, id: variantId }
@@ -421,6 +454,7 @@ export async function saveVariant(admin: Admin, productId: number, variantId: nu
       conn,
     )
     const id = Number(result.insertId)
+    await execute('UPDATE product_variants SET size_width_ft=?, size_height_ft=?, area_rate_sqft=? WHERE id=?', [input.sizeWidthFt ?? null, input.sizeHeightFt ?? null, input.areaRateSqft ?? null, id], conn)
     if (opening > 0) {
       await execute(
         "INSERT INTO inventory_movements (product_id, variant_id, movement_type, quantity, unit, reference_type, note, created_by_admin_id) VALUES (?, ?, 'adjustment_in', ?, ?, 'opening', ?, ?)",
@@ -483,7 +517,7 @@ export const stockInputSchema = z.object({
 async function loadStockTarget(conn: Conn, productId: number, variantId: number | null, lock = false) {
   if (variantId) {
     const rows = await query<Record<string, unknown>>(
-      `SELECT v.id, v.label, v.stock_qty, v.pricing_unit, v.pieces_per_box, v.coverage_per_box, COALESCE(v.length_mm, p.tile_width_mm) AS tile_width_mm, COALESCE(v.width_mm, p.tile_height_mm) AS tile_height_mm, p.name
+      `SELECT v.id, v.label, v.stock_qty, v.pricing_unit, v.pieces_per_box, v.coverage_per_box, COALESCE(v.size_width_ft,IF(v.length_mm IS NULL,p.size_width_ft,NULL)) AS size_width_ft, COALESCE(v.size_height_ft,IF(v.width_mm IS NULL,p.size_height_ft,NULL)) AS size_height_ft, COALESCE(v.length_mm, p.tile_width_mm) AS tile_width_mm, COALESCE(v.width_mm, p.tile_height_mm) AS tile_height_mm, p.name
        FROM product_variants v JOIN products p ON p.id = v.product_id WHERE v.id = ? AND v.product_id = ? LIMIT 1 ${lock ? 'FOR UPDATE' : ''}`,
       [variantId, productId],
       conn,
@@ -491,7 +525,7 @@ async function loadStockTarget(conn: Conn, productId: number, variantId: number 
     return rows[0] ?? null
   }
   const rows = await query<Record<string, unknown>>(
-    `SELECT p.id, NULL AS label, p.stock_qty, p.pricing_unit, p.pieces_per_box, p.coverage_per_box, p.tile_width_mm, p.tile_height_mm, p.name FROM products p WHERE p.id = ? LIMIT 1 ${lock ? 'FOR UPDATE' : ''}`,
+    `SELECT p.id, NULL AS label, p.stock_qty, p.pricing_unit, p.pieces_per_box, p.coverage_per_box, p.size_width_ft,p.size_height_ft,p.tile_width_mm, p.tile_height_mm, p.name FROM products p WHERE p.id = ? LIMIT 1 ${lock ? 'FOR UPDATE' : ''}`,
     [productId],
     conn,
   )
@@ -516,6 +550,8 @@ export async function adjustStock(
         pricingUnit,
         piecesPerBox: target.pieces_per_box as number | null,
         coveragePerBoxSqft: target.coverage_per_box == null ? null : Number(target.coverage_per_box),
+        sizeWidthFt: target.size_width_ft == null ? null : Number(target.size_width_ft),
+        sizeHeightFt: target.size_height_ft == null ? null : Number(target.size_height_ft),
         tileWidthMm: target.tile_width_mm as number | null,
         tileHeightMm: target.tile_height_mm as number | null,
       })

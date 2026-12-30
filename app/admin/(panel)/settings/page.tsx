@@ -28,6 +28,7 @@ export default async function SettingsPage() {
           shopLogoUrl: settings.shopLogoUrl,
           invoiceFooter: settings.invoiceFooter,
           taxEnabled: settings.taxEnabled,
+          defaultLoadingCharge: settings.defaultLoadingCharge,
           defaultTaxRatePct: settings.defaultTaxRatePct,
           wastagePct: settings.estimate.wastagePct,
           adhesiveBagCoverageSqft: settings.estimate.adhesiveBagCoverageSqft,

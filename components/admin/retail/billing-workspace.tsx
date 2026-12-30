@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation'
 import { ArrowLeft, ArrowRight, Check, LayoutGrid, Loader2, Minus, Package, Plus, ReceiptText, Search, Trash2, UserPlus, X } from 'lucide-react'
 import { createInvoiceAction, deleteBillDraftAction, saveBillDraftAction, saveCustomerAction } from '@/app/admin/(panel)/retail-actions'
 import { computeInvoiceTotals, formatINR } from '@/lib/retail/money'
-import { billingUnitsFor, computeLine } from '@/lib/retail/units'
+import { billingUnitsFor, computeLine, areaRateFor } from '@/lib/retail/units'
 import { PAYMENT_METHOD_LABELS, UNIT_LABELS, isPaymentMethod, type CategoryCard, type CustomerRecord, type PackSpec, type PaymentMethod, type PricingUnit, type RetailProduct } from '@/lib/retail/types'
 import { sellableKey } from '@/lib/retail/estimate'
 import { parseBillingCommand, type BillingCommand } from '@/lib/voice/commands'
@@ -54,6 +54,7 @@ export interface SavedDraft {
   items: { productId: number; variantId: number | null; quantity: number; unit: PricingUnit }[]
   discount: { type: 'amount' | 'percent'; value: number } | null
   received: number
+  charges?: {loading:number;unloading:number;transport:number}
   paymentMethod: string
   payments?: { method: PaymentMethod; amount: number }[]
   notes: string | null
@@ -68,6 +69,10 @@ type PendingChoice =
 function lineFrom(product: RetailProduct, quantity: number, unit: PricingUnit, defaultTaxRatePct: number | null, keySuffix: number): BillLine {
   const spec: PackSpec = {
     pricingUnit: product.pricingUnit,
+    sizeWidthFt: product.sizeWidthFt,
+    sizeHeightFt: product.sizeHeightFt,
+    areaBilling: product.areaBilling,
+    areaRateSqft: product.areaRateSqft,
     piecesPerBox: product.piecesPerBox,
     coveragePerBoxSqft: product.coveragePerBoxSqft,
     tileWidthMm: product.tileWidthMm,
@@ -94,7 +99,7 @@ function lineFrom(product: RetailProduct, quantity: number, unit: PricingUnit, d
     amountPaise: computed.ok ? computed.amountPaise : 0,
     pieces: computed.ok ? computed.pieces : null,
     coverageSqft: computed.ok ? computed.coverageSqft : null,
-    error: computed.ok ? (product.sellingPrice <= 0 ? 'इस प्रोडक्ट का भाव नहीं भरा है' : null) : `${computed.reason} — इकाई बदलें`,
+    error: computed.ok ? ((computed.areaRate??product.sellingPrice) <= 0 ? 'इस प्रोडक्ट का भाव नहीं भरा है' : null) : `${computed.reason} — इकाई बदलें`,
   }
 }
 
@@ -108,7 +113,7 @@ function recalc(line: BillLine, quantity: number, unit: PricingUnit, quantityTex
     amountPaise: computed.ok ? computed.amountPaise : 0,
     pieces: computed.ok ? computed.pieces : null,
     coverageSqft: computed.ok ? computed.coverageSqft : null,
-    error: quantity <= 0 ? 'मात्रा भरें' : computed.ok ? (line.rate <= 0 ? 'इस प्रोडक्ट का भाव नहीं भरा है' : null) : `${computed.reason} — इकाई बदलें`,
+    error: quantity <= 0 ? 'मात्रा भरें' : computed.ok ? ((computed.areaRate??line.rate) <= 0 ? 'इस प्रोडक्ट का भाव नहीं भरा है' : null) : `${computed.reason} — इकाई बदलें`,
   }
 }
 
@@ -117,6 +122,7 @@ export function BillingWorkspace({
   categories,
   customers: initialCustomers,
   defaultTaxRatePct,
+  defaultLoadingCharge=0,
   initialProductId = null,
   draft = null,
 }: {
@@ -125,6 +131,7 @@ export function BillingWorkspace({
   customers: CustomerLite[]
   /** Null when the shop does not charge GST. */
   defaultTaxRatePct: number | null
+  defaultLoadingCharge?: number
   initialProductId?: number | null
   draft?: SavedDraft | null
 }) {
@@ -143,6 +150,9 @@ export function BillingWorkspace({
     }),
   )
   const [discount, setDiscount] = useState<{ type: 'amount' | 'percent'; value: string }>(draft?.discount ? { type: draft.discount.type, value: String(draft.discount.value) } : { type: 'amount', value: '' })
+  const [chargeText,setChargeText]=useState({loading:String(draft?.charges?.loading??defaultLoadingCharge),unloading:String(draft?.charges?.unloading??0),transport:String(draft?.charges?.transport??0)})
+  const charges={loading:Number(chargeText.loading)||0,unloading:Number(chargeText.unloading)||0,transport:Number(chargeText.transport)||0}
+  const validCharges=Object.values(charges).every(n=>Number.isFinite(n)&&n>=0&&n<=1000000)
   const [received, setReceived] = useState(draft?.received ? String(draft.received) : '')
   const [method, setMethod] = useState<PaymentMethod>(isPaymentMethod(draft?.paymentMethod) ? draft.paymentMethod : 'cash')
   const [split, setSplit] = useState(Boolean(draft?.payments?.length))
@@ -246,13 +256,14 @@ export function BillingWorkspace({
   const splitPayments = (Object.keys(PAYMENT_METHOD_LABELS) as PaymentMethod[]).map((m) => ({ method: m, amount: Math.round((Number(parts[m]) || 0) * 100) / 100 })).filter((p) => p.amount > 0)
   const receivedNumber = split ? Math.round(splitPayments.reduce((sum, p) => sum + p.amount, 0) * 100) / 100 : Number(received) || 0
   const totals = computeInvoiceTotals({
+    charges,
     lines: linesPaise,
     discount: discountNumber > 0 ? { type: discount.type, value: discountNumber } : null,
     received: receivedNumber,
     taxEnabled,
   })
   const hasLineErrors = lines.some((l) => Boolean(l.error))
-  const canFinalize = lines.length > 0 && !hasLineErrors && !saving && receivedNumber * 100 <= totals.totalPaise + 0.001 && (!split || Object.values(parts).every((v) => !v || (Number.isFinite(Number(v)) && Number(v) >= 0)))
+  const canFinalize = validCharges && lines.length > 0 && !hasLineErrors && !saving && receivedNumber * 100 <= totals.totalPaise + 0.001 && (!split || Object.values(parts).every((v) => !v || (Number.isFinite(Number(v)) && Number(v) >= 0)))
 
   const applyCustomer = useCallback((id: number) => {
     const found = customerList.find((c) => c.id === id) ?? initialCustomers.find((c) => c.id === id)
@@ -412,6 +423,7 @@ export function BillingWorkspace({
       items: lines.map((l) => ({ productId: l.productId, variantId: l.variantId, quantity: l.quantity, unit: l.unit })),
       discount: discountNumber > 0 ? { type: discount.type, value: discountNumber } : null,
       received: receivedNumber,
+      charges,
       paymentMethod: method,
       payments: split ? splitPayments : undefined,
       notes: notes || null,
@@ -447,6 +459,7 @@ export function BillingWorkspace({
       items: lines.map((l) => ({ productId: l.productId, variantId: l.variantId, quantity: l.quantity, unit: l.unit })),
       discount: discountNumber > 0 ? { type: discount.type, value: discountNumber } : null,
       received: receivedNumber,
+      charges,
       paymentMethod: method,
       payments: split ? splitPayments : undefined,
       notes: notes || null,
@@ -607,7 +620,7 @@ export function BillingWorkspace({
                       <ProductImage src={p.imageUrl || p.categoryImage} className="aspect-[4/3] w-full" />
                       <span className="flex flex-col gap-0.5 p-2.5">
                         <span className="line-clamp-2 text-[14px] font-bold leading-snug text-lux-ink">{p.hindiName || p.name}{p.variantLabel ? ` — ${p.variantLabel}` : ''}</span>
-                        <span className="text-[12.5px] font-semibold text-lux-muted">{p.sellingPrice > 0 ? `${formatINR(p.sellingPrice)} / ${UNIT_LABELS[p.pricingUnit].short}` : 'भाव सेट नहीं है'}</span>
+                        <span className="text-[12.5px] font-semibold text-lux-muted">{p.sellingPrice > 0 ? `${formatINR(areaRateFor(p,p.sellingPrice)??p.sellingPrice)} / ${UNIT_LABELS[areaRateFor(p,p.sellingPrice)!=null?'sqft':p.pricingUnit].short}` : 'भाव सेट नहीं है'}</span>
                       </span>
                     </button>
                   ))}
@@ -685,7 +698,7 @@ export function BillingWorkspace({
                             <span className="line-clamp-2 text-[15px] font-extrabold leading-snug text-lux-ink">{name}</span>
                             {p.sellingPrice > 0 ? (
                               <span className="text-[16px] font-extrabold tabular-nums text-lux-ink">
-                                {formatINR(p.sellingPrice)} <span className="text-[12px] font-semibold text-lux-muted">/ {UNIT_LABELS[p.pricingUnit].short}</span>
+                                {formatINR(areaRateFor(p,p.sellingPrice)??p.sellingPrice)} <span className="text-[12px] font-semibold text-lux-muted">/ {UNIT_LABELS[areaRateFor(p,p.sellingPrice)!=null?'sqft':p.pricingUnit].short}</span>
                               </span>
                             ) : (
                               <span className="text-[13px] font-bold text-lux-amber">भाव सेट नहीं है</span>
@@ -727,7 +740,7 @@ export function BillingWorkspace({
                           <span className="min-w-0 flex-1">
                             <span className="block text-[16px] font-extrabold leading-snug text-lux-ink">{line.hindiName || line.name}</span>
                             <span className="mt-0.5 block text-[12.5px] font-semibold text-lux-muted">
-                              भाव {formatINR(line.rate)} / {UNIT_LABELS[line.pricingUnit].hi}
+                              भाव {formatINR(areaRateFor(line.spec,line.rate)??line.rate)} / {areaRateFor(line.spec,line.rate)!=null?'वर्ग फुट':UNIT_LABELS[line.pricingUnit].hi}
                               {line.pieces != null ? ` · ${Math.round(line.pieces)} नग` : ''}
                               {line.coverageSqft != null ? ` · ${Math.round(line.coverageSqft * 100) / 100} वर्ग फुट` : ''}
                             </span>
@@ -864,6 +877,7 @@ export function BillingWorkspace({
                       <input className="h-12 w-28 rounded-2xl border border-lux-line bg-lux-card px-3 text-right text-[17px] font-extrabold tabular-nums text-lux-ink focus:border-lux-violet focus:outline-none" inputMode="decimal" value={discount.value} onChange={(e) => setDiscount((d) => ({ ...d, value: e.target.value }))} placeholder="0" aria-label="डिस्काउंट" />
                     </dd>
                   </div>
+                  {(['loading','transport','unloading'] as const).map(k=><label key={k} className="flex items-center justify-between gap-2 font-bold">{k==='loading'?'लोडिंग':k==='transport'?'ट्रांसपोर्ट':'उतराई'} (₹)<input type="number" min="0" max="1000000" step="0.01" className="h-12 w-28 rounded-2xl border border-lux-line px-3 text-right" value={chargeText[k]} onChange={e=>setChargeText(prev=>({...prev,[k]:e.target.value}))}/></label>)}
                   {taxEnabled && totals.taxPaise > 0 ? <div className="flex justify-between"><dt className="font-semibold text-lux-muted">GST</dt><dd className="font-extrabold tabular-nums text-lux-ink">{formatINR(totals.taxPaise / 100)}</dd></div> : null}
                   <div className="flex items-baseline justify-between rounded-2xl bg-lux-violet-strong px-4 py-4 text-lux-card">
                     <dt className="text-[17px] font-extrabold">कुल बिल</dt>

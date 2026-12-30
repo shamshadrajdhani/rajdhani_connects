@@ -8,15 +8,17 @@ const MAX_QTY = 10_000_000
 
 export type ConversionResult = { ok: true; qty: number } | { ok: false; reason: string }
 
-export function tileAreaSqft(widthMm?: number | null, heightMm?: number | null): number | null {
+export function tileAreaSqft(widthMm?: number | null, heightMm?: number | null, widthFt?: number | null, heightFt?: number | null): number | null {
+  if (widthFt && heightFt && widthFt > 0 && heightFt > 0) return widthFt * heightFt
   if (!widthMm || !heightMm || widthMm <= 0 || heightMm <= 0) return null
   return (widthMm / MM_PER_FT) * (heightMm / MM_PER_FT)
 }
 
 /** Floor area covered by one box, in square feet: the saved coverage, else pieces × tile area. */
 export function boxCoverageSqft(spec: PackSpec): number | null {
+  if (spec.sizeWidthFt && spec.sizeHeightFt && spec.piecesPerBox) return spec.sizeWidthFt * spec.sizeHeightFt * spec.piecesPerBox
   if (spec.coveragePerBoxSqft && spec.coveragePerBoxSqft > 0) return spec.coveragePerBoxSqft
-  const area = tileAreaSqft(spec.tileWidthMm, spec.tileHeightMm)
+  const area = tileAreaSqft(spec.tileWidthMm, spec.tileHeightMm, spec.sizeWidthFt, spec.sizeHeightFt)
   if (area && spec.piecesPerBox && spec.piecesPerBox > 0) return area * spec.piecesPerBox
   return null
 }
@@ -35,7 +37,7 @@ export function convertQuantity(qty: number, from: PricingUnit, to: PricingUnit,
   if (qty > MAX_QTY) return fail('मात्रा बहुत बड़ी है')
   if (from === to) return ok(qty)
 
-  const tileArea = tileAreaSqft(spec.tileWidthMm, spec.tileHeightMm)
+  const tileArea = tileAreaSqft(spec.tileWidthMm, spec.tileHeightMm, spec.sizeWidthFt, spec.sizeHeightFt)
   const boxArea = boxCoverageSqft(spec)
 
   if ((from === 'rft' || from === 'rm') && (to === 'rft' || to === 'rm')) {
@@ -81,7 +83,7 @@ export function billingUnitsFor(spec: PackSpec): PricingUnit[] {
   const add = (u: PricingUnit) => {
     if (!units.includes(u)) units.push(u)
   }
-  const tileArea = tileAreaSqft(spec.tileWidthMm, spec.tileHeightMm)
+  const tileArea = tileAreaSqft(spec.tileWidthMm, spec.tileHeightMm, spec.sizeWidthFt, spec.sizeHeightFt)
   const boxArea = boxCoverageSqft(spec)
   if (spec.pricingUnit === 'sqft' || spec.pricingUnit === 'sqm' || tileArea || boxArea) {
     add('sqft')
@@ -99,6 +101,19 @@ export function billingUnitsFor(spec: PackSpec): PricingUnit[] {
   return units
 }
 
+export function isAreaMaterial(...values: unknown[]): boolean {
+  const label = values.filter(Boolean).join(' ')
+  return !/epoxy|adhesive|grout|cement|एपॉक्सी|एपोक्सी|गोंद|ग्राउट|सीमेंट/i.test(label) && /tile|marble|stone|granite|quartz|टाइल|मार्बल|पत्थर|ग्रेनाइट|संगमरमर/i.test(label)
+}
+export function areaRateFor(spec: PackSpec, rate: number): number | null {
+  if (spec.areaRateSqft != null) return spec.areaRateSqft
+  if (!spec.areaBilling && spec.pricingUnit !== 'sqft' && spec.pricingUnit !== 'sqm') return null
+  const converted = convertQuantity(1, spec.pricingUnit, 'sqft', spec)
+  return converted.ok ? rate / converted.qty : null
+}
+export function feetFromMm(mm?: number | null): number | '' {
+  return mm ? Number((mm / MM_PER_FT).toFixed(4)) : ''
+}
 export interface LineComputation {
   billQty: number
   billUnit: PricingUnit
@@ -106,6 +121,7 @@ export interface LineComputation {
   pricingUnit: PricingUnit
   rate: number
   amountPaise: number
+  areaRate: number | null
   pieces: number | null
   coverageSqft: number | null
 }
@@ -123,6 +139,8 @@ export function computeLine(spec: PackSpec, rate: number, qty: number, billUnit:
   const pricingQty = converted.qty
   const piecesConv = convertQuantity(qty, billUnit, 'piece', spec)
   const sqftConv = convertQuantity(qty, billUnit, 'sqft', spec)
+  const areaRate = areaRateFor(spec, rate)
+  if ((spec.areaBilling || spec.areaRateSqft != null) && (!sqftConv.ok || areaRate == null)) return fail('वर्ग फुट निकालने के लिए सही नाप और पैकिंग भरें')
   return {
     ok: true,
     billQty: qty,
@@ -130,7 +148,8 @@ export function computeLine(spec: PackSpec, rate: number, qty: number, billUnit:
     pricingQty,
     pricingUnit: spec.pricingUnit,
     rate,
-    amountPaise: multiplyToPaise(pricingQty, rate),
+    amountPaise: spec.areaRateSqft != null && sqftConv.ok ? multiplyToPaise(sqftConv.qty, spec.areaRateSqft) : multiplyToPaise(pricingQty, rate),
+    areaRate,
     pieces: piecesConv.ok ? piecesConv.qty : null,
     coverageSqft: sqftConv.ok ? sqftConv.qty : null,
   }

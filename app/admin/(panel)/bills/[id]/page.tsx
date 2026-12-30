@@ -35,8 +35,9 @@ export default async function BillDetailPage({ params }: { params: Promise<{ id:
     formatIstDate(invoice.createdAt),
     invoice.customerName ? `ग्राहक: ${invoice.customerName}` : '',
     '',
-    ...invoice.items.map((it) => `${it.productName} — ${it.quantity} ${unitLabel(it.unit)} × ₹${it.rate} = ₹${it.lineAmount}`),
+    ...invoice.items.map((it) => `${it.productName} — ${it.areaRateSqft!=null ? `${it.coverageSqft} वर्ग फुट` : `${it.quantity} ${unitLabel(it.unit)}`} × ₹${it.areaRateSqft??it.rate} = ₹${it.lineAmount}`),
     '',
+    `लोडिंग: ₹${invoice.loadingCharge} | ट्रांसपोर्ट: ₹${invoice.transportCharge} | उतराई: ₹${invoice.unloadingCharge}`,
     `कुल: ₹${invoice.totalAmount}`,
     `जमा: ₹${invoice.receivedAmount}`,
     `बाकी: ₹${invoice.balanceAmount}`,
@@ -129,11 +130,11 @@ export default async function BillDetailPage({ params }: { params: Promise<{ id:
                   </span>
                 </td>
                 <td className="py-2.5 px-2 text-right tabular-nums">
-                  <span className="block font-bold">{item.quantity} {unitLabel(item.unit)}</span>
+                  <span className="block font-bold">{item.areaRateSqft!=null&&item.coverageSqft!=null?`${Math.round(item.coverageSqft*1000)/1000} वर्ग फुट`:`${item.quantity} ${unitLabel(item.unit)}`}</span>
                   {item.pieces != null ? <span className="block text-[12px] text-lux-muted">{Math.round(item.pieces)} नग</span> : null}
-                  {item.coverageSqft != null ? <span className="block text-[12px] text-lux-muted">{Math.round(item.coverageSqft * 100) / 100} वर्ग फुट</span> : null}
+                  {item.areaRateSqft!=null&&item.unit!=='sqft'?<span className="block text-[12px] text-lux-muted">{item.quantity} {unitLabel(item.unit)}</span>:item.areaRateSqft==null&&item.coverageSqft!=null?<span className="block text-[12px] text-lux-muted">{Math.round(item.coverageSqft*100)/100} वर्ग फुट</span>:null}
                 </td>
-                <td className="py-2.5 px-2 text-right tabular-nums">{formatINR(item.rate)}<span className="block text-[12px] text-lux-muted">/ {unitLabel(item.pricingUnit)}</span></td>
+                <td className="py-2.5 px-2 text-right tabular-nums">{formatINR(item.areaRateSqft ?? item.rate)}<span className="block text-[12px] text-lux-muted">/ {item.areaRateSqft != null ? 'वर्ग फुट' : unitLabel(item.pricingUnit)}</span></td>
                 <td className="py-2.5 pl-2 text-right font-bold tabular-nums">{formatINR(item.lineAmount)}</td>
               </tr>
             ))}
@@ -146,6 +147,7 @@ export default async function BillDetailPage({ params }: { params: Promise<{ id:
             {invoice.discountAmount > 0 ? (
               <div className="flex justify-between"><dt className="text-lux-muted">डिस्काउंट{invoice.discountType === 'percent' ? ` (${invoice.discountValue}%)` : ''}</dt><dd className="tabular-nums font-semibold">− {formatINR(invoice.discountAmount)}</dd></div>
             ) : null}
+            {([['लोडिंग',invoice.loadingCharge],['ट्रांसपोर्ट',invoice.transportCharge],['उतराई',invoice.unloadingCharge]] as const).filter(([,v])=>v>0).map(([label,v])=><div key={label} className="flex justify-between"><dt>{label}</dt><dd>{formatINR(v)}</dd></div>)}
             {invoice.taxAmount > 0 ? <div className="flex justify-between"><dt className="text-lux-muted">GST</dt><dd className="tabular-nums font-semibold">{formatINR(invoice.taxAmount)}</dd></div> : null}
             <div className="mt-1 flex items-baseline justify-between border-t-2 border-lux-ink pt-2">
               <dt className="text-[16px] font-extrabold">कुल बिल</dt>

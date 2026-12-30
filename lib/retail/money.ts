@@ -57,6 +57,7 @@ export interface TaxedLineAmount {
 
 export interface InvoiceTotals {
   subtotalPaise: number
+  chargesPaise: number
   discountPaise: number
   taxPaise: number
   totalPaise: number
@@ -75,6 +76,7 @@ export function computeInvoiceTotals(input: {
   discount?: DiscountInput | null
   received?: number
   taxEnabled?: boolean
+  charges?: { loading?: number; unloading?: number; transport?: number }
 }): InvoiceTotals {
   const lines = input.lines.length > 0 ? input.lines : []
   const subtotalPaise = lines.reduce((sum, line) => sum + Math.max(0, Math.round(line.amountPaise)), 0)
@@ -102,10 +104,11 @@ export function computeInvoiceTotals(input: {
     }
   }
 
-  const totalPaise = subtotalPaise - discountPaise + taxPaise
+  const chargesPaise = ['loading', 'unloading', 'transport'].reduce((sum, key) => sum + Math.max(0, toPaise(input.charges?.[key as 'loading' | 'unloading' | 'transport'])), 0)
+  const totalPaise = subtotalPaise - discountPaise + taxPaise + chargesPaise
   const receivedPaise = Math.min(totalPaise, Math.max(0, toPaise(input.received ?? 0)))
   const balancePaise = totalPaise - receivedPaise
   const paymentStatus: InvoiceTotals['paymentStatus'] = receivedPaise <= 0 ? 'credit' : balancePaise <= 0 ? 'paid' : 'partial'
 
-  return { subtotalPaise, discountPaise, taxPaise, totalPaise, receivedPaise, balancePaise, paymentStatus }
+  return { subtotalPaise, chargesPaise, discountPaise, taxPaise, totalPaise, receivedPaise, balancePaise, paymentStatus }
 }

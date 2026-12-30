@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { computeInvoiceTotals, fromPaise, roundQuantity, toPaise } from '@/lib/retail/money'
-import { computeLine } from '@/lib/retail/units'
+import { computeLine, isAreaMaterial, feetFromMm } from '@/lib/retail/units'
 import { isPaymentMethod, isPricingUnit, PAYMENT_METHOD_LABELS, UNIT_LABELS, type PackSpec, type PaymentMethod, type PricingUnit } from '@/lib/retail/types'
 import { consumeLotForSale, LotStockError, recordReturnedLoss } from './retail-lots'
 import { lockQuotationForInvoice, markQuotationConverted } from './quotation-revisions'
@@ -32,6 +32,7 @@ export const invoiceInputSchema = z.object({
     }),
   ).min(1, 'बिल में कम से कम एक सामान हो').max(120, 'बहुत ज़्यादा सामान एक बिल में'),
   discount: z.preprocess((v) => (v == null || v === '' ? null : v), z.object({ type: z.enum(['amount', 'percent']), value: z.coerce.number().min(0).max(100_000_000) }).nullable()),
+  charges: z.object({loading:z.coerce.number().min(0).max(1_000_000).default(0),unloading:z.coerce.number().min(0).max(1_000_000).default(0),transport:z.coerce.number().min(0).max(1_000_000).default(0)}).optional(),
   received: z.coerce.number().min(0).max(1_000_000_000).default(0),
   paymentMethod: z.string().optional(),
   payments: z.array(tenderSchema).max(5).optional(),
@@ -57,6 +58,7 @@ interface LoadedItem {
   rate: number
   purchaseRate: number
   pieces: number | null
+  areaRateSqft: number | null
   coverageSqft: number | null
   taxRatePct: number
   lineAmountPaise: number
@@ -66,8 +68,8 @@ interface LoadedItem {
 
 function sizeLabelOf(widthMm: number | null | undefined, heightMm: number | null | undefined, thicknessMm?: number | null) {
   const parts: string[] = []
-  if (widthMm && heightMm) parts.push(`${widthMm}×${heightMm} mm`)
-  if (thicknessMm) parts.push(`${thicknessMm} mm`)
+  if (widthMm && heightMm) parts.push(`${feetFromMm(widthMm)}×${feetFromMm(heightMm)} ft`)
+  if (thicknessMm) parts.push(`${feetFromMm(thicknessMm)} ft`)
   return parts.length ? parts.join(', ') : null
 }
 
@@ -76,8 +78,8 @@ async function loadItemForBilling(conn: Conn, item: z.infer<typeof invoiceInputS
   let row: Row | null
   if (item.variantId) {
     const rows = await query<Row>(
-      `SELECT v.id AS variant_id, v.label AS variant_label, v.selling_price, v.purchase_price, v.pricing_unit, v.pieces_per_box, v.coverage_per_box, v.stock_qty, v.length_mm, v.width_mm, v.thickness_mm, v.status AS variant_status,
-         p.id AS product_id, p.name, p.brand, p.tax_rate, p.status AS product_status, p.tile_width_mm, p.tile_height_mm,
+      `SELECT v.id AS variant_id, v.label AS variant_label, v.selling_price, v.purchase_price, v.pricing_unit, v.pieces_per_box, v.coverage_per_box, v.stock_qty, v.length_mm, v.width_mm, v.thickness_mm, v.status AS variant_status, v.area_rate_sqft, COALESCE(v.size_width_ft, IF(v.length_mm IS NULL,p.size_width_ft,NULL)) AS size_width_ft, COALESCE(v.size_height_ft, IF(v.width_mm IS NULL,p.size_height_ft,NULL)) AS size_height_ft,
+         p.id AS product_id, p.name, p.brand, p.material, p.hindi_name, p.tax_rate, p.status AS product_status, p.tile_width_mm, p.tile_height_mm,
          (SELECT name FROM product_categories c WHERE c.id = p.category_id) AS category_name
        FROM product_variants v JOIN products p ON p.id = v.product_id WHERE v.id = ? AND v.product_id = ? LIMIT 1 FOR UPDATE`,
       [item.variantId, item.productId],
@@ -88,8 +90,8 @@ async function loadItemForBilling(conn: Conn, item: z.infer<typeof invoiceInputS
     if (row.variant_status !== 'active' || row.product_status !== 'active') return { ok: false, error: 'यह प्रोडक्ट अभी उपलब्ध नहीं है' }
   } else {
     const rows = await query<Row>(
-      `SELECT NULL AS variant_id, NULL AS variant_label, p.selling_price, p.purchase_price, p.pricing_unit, p.pieces_per_box, p.coverage_per_box, p.stock_qty, p.tile_width_mm AS length_mm, p.tile_height_mm AS width_mm, p.thickness_mm,
-         p.id AS product_id, p.name, p.brand, p.tax_rate, p.status AS product_status, p.tile_width_mm, p.tile_height_mm,
+      `SELECT NULL AS variant_id, NULL AS variant_label, p.selling_price, p.purchase_price, p.pricing_unit, p.pieces_per_box, p.coverage_per_box, p.stock_qty, p.tile_width_mm AS length_mm, p.tile_height_mm AS width_mm, p.thickness_mm, p.area_rate_sqft, p.size_width_ft, p.size_height_ft,
+         p.id AS product_id, p.name, p.brand, p.material, p.hindi_name, p.tax_rate, p.status AS product_status, p.tile_width_mm, p.tile_height_mm,
          (SELECT name FROM product_categories c WHERE c.id = p.category_id) AS category_name
        FROM products p WHERE p.id = ? LIMIT 1 FOR UPDATE`,
       [item.productId],
@@ -106,13 +108,17 @@ async function loadItemForBilling(conn: Conn, item: z.infer<typeof invoiceInputS
     pricingUnit,
     piecesPerBox: (row.pieces_per_box as number | null) ?? null,
     coveragePerBoxSqft: row.coverage_per_box == null ? null : Number(row.coverage_per_box),
-    tileWidthMm: (row.length_mm as number | null) ?? null,
-    tileHeightMm: (row.width_mm as number | null) ?? null,
+    sizeWidthFt: row.size_width_ft == null ? null : Number(row.size_width_ft),
+    sizeHeightFt: row.size_height_ft == null ? null : Number(row.size_height_ft),
+    areaRateSqft: row.area_rate_sqft == null ? null : Number(row.area_rate_sqft),
+    areaBilling: !['kg','bag','rft','rm'].includes(pricingUnit) && isAreaMaterial(row.category_name, row.name, row.material,row.hindi_name),
+    tileWidthMm: (row.length_mm as number | null) ?? (row.tile_width_mm as number | null) ?? null,
+    tileHeightMm: (row.width_mm as number | null) ?? (row.tile_height_mm as number | null) ?? null,
   }
   const productName = row.variant_id ? `${String(row.name)} — ${String(row.variant_label)}` : String(row.name)
   const computed = computeLine(spec, rate, item.quantity, item.unit)
   if (!computed.ok) return { ok: false, error: `${productName}: ${computed.reason}` }
-  if (rate <= 0) return { ok: false, error: `${productName}: पहले बिक्री भाव भरें` }
+  if ((computed.areaRate ?? rate) <= 0) return { ok: false, error: `${productName}: पहले बिक्री भाव भरें` }
 
   const stockQtyOnHand = Number(row.stock_qty) || 0
   if (stockQtyOnHand + 1e-9 < computed.pricingQty) {
@@ -131,7 +137,7 @@ async function loadItemForBilling(conn: Conn, item: z.infer<typeof invoiceInputS
       productName,
       brand: (row.brand as string | null) ?? null,
       categoryName: (row.category_name as string | null) ?? null,
-      sizeLabel: sizeLabelOf(spec.tileWidthMm, spec.tileHeightMm, (row.thickness_mm as number | null) ?? null),
+      sizeLabel: spec.sizeWidthFt && spec.sizeHeightFt ? `${spec.sizeWidthFt}×${spec.sizeHeightFt} ft` : sizeLabelOf(spec.tileWidthMm, spec.tileHeightMm, (row.thickness_mm as number | null) ?? null),
       pricingQty: computed.pricingQty,
       pricingUnit,
       quantity: item.quantity,
@@ -140,6 +146,7 @@ async function loadItemForBilling(conn: Conn, item: z.infer<typeof invoiceInputS
       purchaseRate: Number(row.purchase_price) || 0,
       pieces: computed.pieces,
       coverageSqft: computed.coverageSqft,
+       areaRateSqft: computed.areaRate,
       taxRatePct,
       lineAmountPaise: computed.amountPaise,
       stockQtyOnHand,
@@ -200,6 +207,7 @@ export async function createInvoice(admin: Admin, rawInput: unknown): Promise<Bi
         discount: input.discount,
         received: input.received,
         taxEnabled: settings.taxEnabled,
+         charges: input.charges,
       })
       if (input.expectedTotalPaise != null && input.expectedTotalPaise !== totals.totalPaise) {
         return { ok: false as const, error: `भाव बदल गया है — अब कुल ₹${fromPaise(totals.totalPaise).toLocaleString('en-IN')} है। पेज फिर से खोलकर जांचें` }
@@ -211,8 +219,8 @@ export async function createInvoice(admin: Admin, rawInput: unknown): Promise<Bi
       const yy = today.slice(2, 4)
       const tempNumber = `TMP-${input.idempotencyKey}`.slice(0, 40)
       const inserted = await execute(
-        `INSERT INTO invoices (invoice_number, customer_id, customer_name, customer_mobile, status, subtotal, discount_type, discount_value, discount_amount, tax_amount, total_amount, received_amount, balance_amount, payment_status, payment_method, notes, source, source_project_id, idempotency_key, created_by_admin_id, finalized_at)
-         VALUES (?, ?, ?, ?, 'final', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP())`,
+        `INSERT INTO invoices (invoice_number, customer_id, customer_name, customer_mobile, status, subtotal, discount_type, discount_value, discount_amount, tax_amount, total_amount, received_amount, balance_amount, payment_status, payment_method, notes, source, source_project_id, idempotency_key, created_by_admin_id, loading_charge, unloading_charge, transport_charge, finalized_at)
+         VALUES (?, ?, ?, ?, 'final', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP())`,
         [
           tempNumber,
           input.customerId,
@@ -233,6 +241,7 @@ export async function createInvoice(admin: Admin, rawInput: unknown): Promise<Bi
           input.sourceProjectId,
           input.idempotencyKey,
           admin.adminId,
+          input.charges?.loading ?? 0, input.charges?.unloading ?? 0, input.charges?.transport ?? 0,
         ],
         conn,
       )
@@ -242,8 +251,8 @@ export async function createInvoice(admin: Admin, rawInput: unknown): Promise<Bi
 
       for (const line of loaded) {
         const lineInsert=await execute(
-          `INSERT INTO invoice_items (invoice_id, product_id, variant_id, product_name, brand, category_name, size_label, quantity, unit, pricing_qty, pricing_unit, rate, cost_rate, pieces, coverage_sqft, tax_rate, line_amount, stock_qty, stock_unit)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO invoice_items (invoice_id, product_id, variant_id, product_name, brand, category_name, size_label, quantity, unit, pricing_qty, pricing_unit, rate, cost_rate, pieces, coverage_sqft, tax_rate, line_amount, stock_qty, stock_unit, area_rate_sqft)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             invoiceId,
             line.productId,
@@ -264,6 +273,7 @@ export async function createInvoice(admin: Admin, rawInput: unknown): Promise<Bi
             fromPaise(line.lineAmountPaise),
             line.pricingQty,
             line.pricingUnit,
+            line.areaRateSqft,
           ],
           conn,
         )
@@ -441,7 +451,7 @@ export async function returnInvoiceItems(admin: Admin, rawInput: unknown): Promi
         const net = subtotal > 0 ? (gross * (subtotal - discount)) / subtotal : 0
         lines.push({ item, qty, amount: Math.round(net * (1 + (Number(item.tax_rate) || 0) / 100)) })
       }
-      const remainingValue = toPaise(invoice.total_amount as string) - alreadyReturned
+      const remainingValue = Math.max(0, toPaise(invoice.total_amount as string) - toPaise(invoice.loading_charge as string) - toPaise(invoice.unloading_charge as string) - toPaise(invoice.transport_charge as string) - alreadyReturned)
       let total = Math.min(remainingValue, lines.reduce((sum, l) => sum + l.amount, 0))
       if (everythingBack && lines.length > 0) {
         // The last return takes the exact remainder, so rounding never leaves a stray paisa.
@@ -511,6 +521,7 @@ export const draftInputSchema = z.object({
   customerId: z.number().int().positive().nullable().default(null),
   items: z.array(z.object({ productId: z.number().int().positive(), variantId: z.number().int().positive().nullable(), quantity: z.number().positive().max(10_000_000), unit: unitSchema })).min(1, 'पहले सामान जोड़ें').max(120),
   discount: z.object({ type: z.enum(['amount', 'percent']), value: z.number().min(0) }).nullable().default(null),
+  charges: z.object({loading:z.number().min(0).max(1000000),unloading:z.number().min(0).max(1000000),transport:z.number().min(0).max(1000000)}).optional(),
   received: z.number().min(0).default(0),
   paymentMethod: z.string().max(20).default('cash'),
   payments: z.array(tenderSchema).max(5).optional(),
@@ -625,6 +636,7 @@ export interface InvoiceItemRow {
   rate: number
   costRate: number | null
   pieces: number | null
+  areaRateSqft: number | null
   coverageSqft: number | null
   taxRate: number
   lineAmount: number
@@ -643,6 +655,9 @@ export interface InvoiceReturn {
 
 export interface InvoiceDetail extends InvoiceListItem {
   subtotal: number
+  loadingCharge: number
+  unloadingCharge: number
+  transportCharge: number
   discountType: 'amount' | 'percent' | null
   discountValue: number
   discountAmount: number
@@ -683,6 +698,9 @@ export async function getInvoice(id: number): Promise<InvoiceDetail | null> {
     itemCount: items.length,
     createdAt: String(r.created_at),
     subtotal: Number(r.subtotal) || 0,
+    loadingCharge: Number(r.loading_charge) || 0,
+    unloadingCharge: Number(r.unloading_charge) || 0,
+    transportCharge: Number(r.transport_charge) || 0,
     discountType: (r.discount_type as 'amount' | 'percent' | null) ?? null,
     discountValue: Number(r.discount_value) || 0,
     discountAmount: Number(r.discount_amount) || 0,
@@ -719,6 +737,7 @@ export async function getInvoice(id: number): Promise<InvoiceDetail | null> {
       costRate: it.cost_rate == null ? null : Number(it.cost_rate),
       pieces: it.pieces == null ? null : Number(it.pieces),
       coverageSqft: it.coverage_sqft == null ? null : Number(it.coverage_sqft),
+       areaRateSqft: it.area_rate_sqft == null ? null : Number(it.area_rate_sqft),
       taxRate: Number(it.tax_rate) || 0,
       lineAmount: Number(it.line_amount) || 0,
       returnedQty: Number(it.returned_qty) || 0,

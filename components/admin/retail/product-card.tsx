@@ -1,4 +1,5 @@
 import Link from 'next/link'
+import { areaRateFor, feetFromMm, boxCoverageSqft } from '@/lib/retail/units'
 import { ImageIcon, Package, Plus } from 'lucide-react'
 import { formatINR } from '@/lib/retail/money'
 import { UNIT_LABELS, type RetailProduct } from '@/lib/retail/types'
@@ -16,17 +17,17 @@ export function ProductThumbnail({ src, alt, className }: { src?: string | null;
 }
 
 export function productSpeech(product: RetailProduct): string {
-  const unit = UNIT_LABELS[product.pricingUnit].hi
+  const unit = areaRateFor(product,product.sellingPrice)!=null?'वर्ग फुट':UNIT_LABELS[product.pricingUnit].hi
   return [
-    `${product.hindiName || product.name}। भाव ${product.sellingPrice} रुपये प्रति ${unit}।`,
+    `${product.hindiName || product.name}। भाव ${areaRateFor(product,product.sellingPrice)??product.sellingPrice} रुपये प्रति ${unit}।`,
     product.piecesPerBox ? `एक बॉक्स में ${product.piecesPerBox} नग।` : '',
-    product.stockQty > 0 ? `स्टॉक में ${product.stockQty} ${unit}।` : 'स्टॉक खत्म है।',
+    product.stockQty > 0 ? `स्टॉक में ${product.stockQty} ${UNIT_LABELS[product.pricingUnit].hi}।` : 'स्टॉक खत्म है।',
   ].filter(Boolean).join(' ')
 }
 
 /** Photo-first product card with the facts a shop owner needs before billing. */
 export function ProductCard({ product }: { product: RetailProduct }) {
-  const unit = UNIT_LABELS[product.pricingUnit]
+  const unit = UNIT_LABELS[areaRateFor(product,product.sellingPrice)!=null?'sqft':product.pricingUnit]
   const stockOut = product.stockQty <= 0
   const stockLow = !stockOut && product.minStock > 0 && product.stockQty <= product.minStock
   return (
@@ -54,15 +55,15 @@ export function ProductCard({ product }: { product: RetailProduct }) {
           <h3 className="line-clamp-2 text-balance text-[18px] font-extrabold leading-snug text-lux-ink">{product.hindiName || product.name}</h3>
           {product.hindiName ? <p className="line-clamp-1 text-[13px] text-lux-muted">{product.name}</p> : null}
           <div className="mt-1 flex flex-wrap items-end gap-x-3 gap-y-1">
-            <p className="text-[24px] font-extrabold leading-none tabular-nums tracking-tight text-lux-ink">{formatINR(product.sellingPrice)}</p>
+            <p className="text-[24px] font-extrabold leading-none tabular-nums tracking-tight text-lux-ink">{formatINR(areaRateFor(product,product.sellingPrice)??product.sellingPrice)}</p>
             <p className="pb-0.5 text-[13px] font-semibold text-lux-muted">प्रति {unit.hi}</p>
           </div>
           <dl className="mt-1 flex flex-wrap gap-1.5 text-[12.5px] font-semibold text-lux-ink/80">
             {product.tileWidthMm && product.tileHeightMm ? (
-              <span className="rounded-full bg-lux-canvas px-2.5 py-1">{product.tileWidthMm}×{product.tileHeightMm} मिमी</span>
+              <span className="rounded-full bg-lux-canvas px-2.5 py-1">{product.sizeWidthFt??feetFromMm(product.tileWidthMm)}×{product.sizeHeightFt??feetFromMm(product.tileHeightMm)} फीट</span>
             ) : null}
             {product.piecesPerBox ? <span className="rounded-full bg-lux-canvas px-2.5 py-1">{product.piecesPerBox} नग / बॉक्स</span> : null}
-            {product.coveragePerBoxSqft ? <span className="rounded-full bg-lux-canvas px-2.5 py-1">{product.coveragePerBoxSqft} वर्ग फुट / बॉक्स</span> : null}
+            {boxCoverageSqft(product) ? <span className="rounded-full bg-lux-canvas px-2.5 py-1">{boxCoverageSqft(product)} वर्ग फुट / बॉक्स</span> : null}
             {product.finish ? <span className="rounded-full bg-lux-canvas px-2.5 py-1">{product.finish}</span> : null}
           </dl>
         </div>

@@ -287,6 +287,16 @@ export const RETAIL_TABLES_DDL: string[] = [
 
 // Columns on the retail tables themselves, for databases that already ran an earlier build of this module.
 const RETAIL_COLUMNS: { table: string; column: string; ddl: string }[] = [
+  { table: 'products', column: 'size_width_ft', ddl: 'ALTER TABLE products ADD COLUMN size_width_ft DECIMAL(10,4) NULL' },
+  { table: 'products', column: 'size_height_ft', ddl: 'ALTER TABLE products ADD COLUMN size_height_ft DECIMAL(10,4) NULL' },
+  { table: 'products', column: 'area_rate_sqft', ddl: 'ALTER TABLE products ADD COLUMN area_rate_sqft DECIMAL(12,2) NULL' },
+  { table: 'product_variants', column: 'size_width_ft', ddl: 'ALTER TABLE product_variants ADD COLUMN size_width_ft DECIMAL(10,4) NULL' },
+  { table: 'product_variants', column: 'size_height_ft', ddl: 'ALTER TABLE product_variants ADD COLUMN size_height_ft DECIMAL(10,4) NULL' },
+  { table: 'product_variants', column: 'area_rate_sqft', ddl: 'ALTER TABLE product_variants ADD COLUMN area_rate_sqft DECIMAL(12,2) NULL' },
+  { table: 'invoices', column: 'loading_charge', ddl: 'ALTER TABLE invoices ADD COLUMN loading_charge DECIMAL(14,2) NOT NULL DEFAULT 0' },
+  { table: 'invoices', column: 'unloading_charge', ddl: 'ALTER TABLE invoices ADD COLUMN unloading_charge DECIMAL(14,2) NOT NULL DEFAULT 0' },
+  { table: 'invoices', column: 'transport_charge', ddl: 'ALTER TABLE invoices ADD COLUMN transport_charge DECIMAL(14,2) NOT NULL DEFAULT 0' },
+  { table: 'invoice_items', column: 'area_rate_sqft', ddl: 'ALTER TABLE invoice_items ADD COLUMN area_rate_sqft DECIMAL(14,6) NULL' },
   { table: 'admins', column: 'retail_access', ddl: "ALTER TABLE admins ADD COLUMN retail_access VARCHAR(20) NOT NULL DEFAULT 'full'" },
   { table:'house_projects', column:'revision_root_id', ddl:'ALTER TABLE house_projects ADD COLUMN revision_root_id BIGINT UNSIGNED NULL' },
   { table:'house_projects', column:'revision_no', ddl:'ALTER TABLE house_projects ADD COLUMN revision_no INT UNSIGNED NOT NULL DEFAULT 1, ADD UNIQUE KEY uq_house_revision (revision_root_id, revision_no)' },

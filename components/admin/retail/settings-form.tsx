@@ -31,6 +31,7 @@ export interface SettingsFormValues {
   shopLogoUrl: string
   invoiceFooter: string
   taxEnabled: boolean
+  defaultLoadingCharge: number
   defaultTaxRatePct: number
   wastagePct: number
   adhesiveBagCoverageSqft: number
@@ -66,6 +67,7 @@ export function SettingsForm({
     shopLogoUrl: values.shopLogoUrl,
     invoiceFooter: values.invoiceFooter,
     taxEnabled: values.taxEnabled,
+    defaultLoadingCharge: String(values.defaultLoadingCharge ?? 0),
     defaultTaxRatePct: String(values.defaultTaxRatePct),
     wastagePct: String(values.wastagePct),
     adhesiveBagCoverageSqft: String(values.adhesiveBagCoverageSqft),
@@ -105,6 +107,7 @@ export function SettingsForm({
     start(async () => {
       const result = await saveSettingsAction({
         ...state,
+        defaultLoadingCharge: Number(state.defaultLoadingCharge) || 0,
         defaultTaxRatePct: Number(state.defaultTaxRatePct) || 0,
         wastagePct: Number(state.wastagePct) || 0,
         adhesiveBagCoverageSqft: Number(state.adhesiveBagCoverageSqft) || 32.29,
@@ -164,6 +167,7 @@ export function SettingsForm({
 
       <SettingsGroup title="टैक्स (GST)" subtitle="GSTIN और बिल में GST">
         <div className="mb-3 max-w-sm">
+          <Field label="हर बिल की लोडिंग (₹)"><input className={inputCls} inputMode="decimal" value={String(state.defaultLoadingCharge)} onChange={e=>set('defaultLoadingCharge',e.target.value)} placeholder="0"/></Field>
           <Field label="GSTIN (हो तो)">
             <input className={inputCls} value={String(state.shopGstin)} onChange={(e) => set('shopGstin', e.target.value)} />
           </Field>
