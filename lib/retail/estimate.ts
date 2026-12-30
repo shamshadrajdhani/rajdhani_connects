@@ -415,7 +415,7 @@ export function requirementFor(
   if (need.areaSqft == null || need.areaSqft <= 0) return fail('क्षेत्रफल नहीं है')
   const net = need.areaSqft
   const withW = net * (1 + wastage / 100)
-  const tileArea = tileAreaSqft(product.tileWidthMm, product.tileHeightMm)
+  const tileArea = tileAreaSqft(product.tileWidthMm, product.tileHeightMm, product.sizeWidthFt, product.sizeHeightFt)
   const boxArea = boxCoverageSqft(product)
 
   if ((unit === 'sqft' || unit === 'sqm') && product.piecesPerBox && boxArea && boxArea > 0) {
@@ -423,26 +423,26 @@ export function requirementFor(
     const boxes = Math.ceil(withW / boxArea - 1e-9)
     const coverage = boxes * boxArea
     const pricingQty = roundQuantity(unit === 'sqft' ? coverage : coverage / SQFT_PER_SQM)
-    return { ok: true, netQty: net, qtyWithWastage: withW, pricingQty, pricingUnit: unit, pieces: boxes * product.piecesPerBox, boxes, coverageSqft: coverage, amountPaise: multiplyToPaise(pricingQty, product.sellingPrice) }
+    return { ok: true, netQty: net, qtyWithWastage: withW, pricingQty, pricingUnit: unit, pieces: boxes * product.piecesPerBox, boxes, coverageSqft: coverage, amountPaise: product.areaRateSqft!=null?multiplyToPaise(unit==='sqft'?pricingQty:pricingQty*SQFT_PER_SQM,product.areaRateSqft):multiplyToPaise(pricingQty, product.sellingPrice) }
   }
   if (unit === 'sqft') {
     const pricingQty = ceilTo(withW, 2)
-    return { ok: true, netQty: net, qtyWithWastage: withW, pricingQty, pricingUnit: unit, pieces: null, boxes: null, coverageSqft: withW, amountPaise: multiplyToPaise(pricingQty, product.sellingPrice) }
+    return { ok: true, netQty: net, qtyWithWastage: withW, pricingQty, pricingUnit: unit, pieces: null, boxes: null, coverageSqft: withW, amountPaise: product.areaRateSqft!=null?multiplyToPaise(unit==='sqft'?pricingQty:pricingQty*SQFT_PER_SQM,product.areaRateSqft):multiplyToPaise(pricingQty, product.sellingPrice) }
   }
   if (unit === 'sqm') {
     const pricingQty = ceilTo(withW / SQFT_PER_SQM, 2)
-    return { ok: true, netQty: net, qtyWithWastage: withW, pricingQty, pricingUnit: unit, pieces: null, boxes: null, coverageSqft: withW, amountPaise: multiplyToPaise(pricingQty, product.sellingPrice) }
+    return { ok: true, netQty: net, qtyWithWastage: withW, pricingQty, pricingUnit: unit, pieces: null, boxes: null, coverageSqft: withW, amountPaise: product.areaRateSqft!=null?multiplyToPaise(unit==='sqft'?pricingQty:pricingQty*SQFT_PER_SQM,product.areaRateSqft):multiplyToPaise(pricingQty, product.sellingPrice) }
   }
   if (unit === 'box') {
     if (!boxArea || boxArea <= 0) return fail('बॉक्स में कितना आता है, यह प्रोडक्ट में भरें')
     const boxes = Math.ceil(withW / boxArea - 1e-9)
     const pieces = product.piecesPerBox ? boxes * product.piecesPerBox : tileArea ? Math.ceil(withW / tileArea - 1e-9) : null
-    return { ok: true, netQty: net, qtyWithWastage: withW, pricingQty: boxes, pricingUnit: unit, pieces, boxes, coverageSqft: boxes * boxArea, amountPaise: multiplyToPaise(boxes, product.sellingPrice) }
+    return { ok: true, netQty: net, qtyWithWastage: withW, pricingQty: boxes, pricingUnit: unit, pieces, boxes, coverageSqft: boxes * boxArea, amountPaise: product.areaRateSqft!=null?multiplyToPaise(boxes*boxArea,product.areaRateSqft):multiplyToPaise(boxes, product.sellingPrice) }
   }
   if (unit === 'piece' || unit === 'slab') {
     if (!tileArea || tileArea <= 0) return fail('टाइल/स्लैब की नाप प्रोडक्ट में भरें')
     const pieces = Math.ceil(withW / tileArea - 1e-9)
-    return { ok: true, netQty: net, qtyWithWastage: withW, pricingQty: pieces, pricingUnit: unit, pieces, boxes: null, coverageSqft: pieces * tileArea, amountPaise: multiplyToPaise(pieces, product.sellingPrice) }
+    return { ok: true, netQty: net, qtyWithWastage: withW, pricingQty: pieces, pricingUnit: unit, pieces, boxes: null, coverageSqft: pieces * tileArea, amountPaise: product.areaRateSqft!=null?multiplyToPaise(pieces*tileArea,product.areaRateSqft):multiplyToPaise(pieces, product.sellingPrice) }
   }
   return fail('यह प्रोडक्ट क्षेत्रफल से नहीं गिना जा सकता')
 }
@@ -656,8 +656,9 @@ function suits(product: OptionProduct, use: SurfaceUse): boolean {
 
 /** Real cost of finishing one square foot; null when the product cannot be priced by area. */
 export function ratePerSqft(product: EstimatorProduct): number | null {
+  if (product.areaRateSqft != null) return product.areaRateSqft > 0 ? product.areaRateSqft : null
   if (product.sellingPrice <= 0) return null
-  const area = product.pricingUnit === 'sqft' ? 1 : product.pricingUnit === 'sqm' ? SQFT_PER_SQM : product.pricingUnit === 'box' ? boxCoverageSqft(product) : product.pricingUnit === 'piece' || product.pricingUnit === 'slab' ? tileAreaSqft(product.tileWidthMm, product.tileHeightMm) : null
+  const area = product.pricingUnit === 'sqft' ? 1 : product.pricingUnit === 'sqm' ? SQFT_PER_SQM : product.pricingUnit === 'box' ? boxCoverageSqft(product) : product.pricingUnit === 'piece' || product.pricingUnit === 'slab' ? tileAreaSqft(product.tileWidthMm, product.tileHeightMm, product.sizeWidthFt, product.sizeHeightFt) : null
   return area && area > 0 ? product.sellingPrice / area : null
 }
 

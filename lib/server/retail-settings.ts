@@ -9,6 +9,7 @@ export interface RetailSettings {
   shopLogoUrl: string
   invoiceFooter: string
   taxEnabled: boolean
+  defaultLoadingCharge: number
   defaultTaxRatePct: number
   estimate: EstimateConfig
 }
@@ -21,6 +22,7 @@ const DEFAULTS: RetailSettings = {
   shopLogoUrl: '',
   invoiceFooter: 'धन्यवाद! फिर से पधारें।',
   taxEnabled: false,
+  defaultLoadingCharge: 0,
   defaultTaxRatePct: 0,
   estimate: DEFAULT_ESTIMATE_CONFIG,
 }
@@ -43,6 +45,7 @@ export async function getRetailSettings(): Promise<RetailSettings> {
     shopLogoUrl: map.get('shop_logo_url') ?? d.shopLogoUrl,
     invoiceFooter: map.get('invoice_footer') ?? d.invoiceFooter,
     taxEnabled: map.get('tax_enabled') === '1',
+    defaultLoadingCharge: num(map.get('default_loading_charge'), 0),
     defaultTaxRatePct: num(map.get('default_tax_rate'), d.defaultTaxRatePct),
     estimate: {
       wastagePct: num(map.get('default_wastage'), d.estimate.wastagePct),
@@ -67,6 +70,7 @@ const SETTING_KEYS: Record<string, string> = {
   shopLogoUrl: 'shop_logo_url',
   invoiceFooter: 'invoice_footer',
   taxEnabled: 'tax_enabled',
+  defaultLoadingCharge: 'default_loading_charge',
   defaultTaxRatePct: 'default_tax_rate',
   wastagePct: 'default_wastage',
   adhesiveBagCoverageSqft: 'adhesive_bag_coverage_sqft',
@@ -82,7 +86,7 @@ const SETTING_KEYS: Record<string, string> = {
 
 export async function saveRetailSettings(patch: Record<string, string | number | boolean | null | undefined>) {
   const numericBounds: Record<string, [number, number]> = {
-    defaultTaxRatePct: [0,100], wastagePct: [0,30], adhesiveBagCoverageSqft: [0.01,100000],
+    defaultLoadingCharge: [0,1000000], defaultTaxRatePct: [0,100], wastagePct: [0,30], adhesiveBagCoverageSqft: [0.01,100000],
     adhesiveBedMm: [0.01,100], adhesiveBagKg: [0.01,1000], groutKgPerSqft: [0,100],
     groutJointMm: [0,100], groutDensity: [0.01,100], groutPackKg: [0.01,1000],
   }

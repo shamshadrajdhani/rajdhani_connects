@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { computeInvoiceTotals, formatINR, multiplyToPaise, roundMoney, toPaise } from '../lib/retail/money'
 import { boxCoverageSqft, computeLine, convertQuantity, tileAreaSqft } from '../lib/retail/units'
 import { classifyVoiceTokens, extractNumbers, parseSpokenNumber } from '../lib/voice/numbers'
+import { parseQuickBillItem } from '../lib/voice/quick-bill'
+import type { RetailProduct } from '../lib/retail/types'
 import { normalizeVoiceText, splitClauses } from '../lib/voice/text'
 
 test('money rounds without float drift', () => {
@@ -148,4 +150,38 @@ test('voice text normalization and clause splitting', () => {
   assert.equal(normalizeVoiceText('साढ़े तीन सौ'), 'साढे तीन सौ')
   assert.equal(normalizeVoiceText('२०० रुपये'), '200 रुपये')
   assert.equal(splitClauses('मकान चालीस फीट लंबा है। इसमें दो कमरे हैं। एक किचन है।').length, 3)
+})
+
+
+test('feet size and sqft sale: 6 boxes, 2 tiles per box, 2x4 feet, ₹27/sqft',()=>{
+  const spec={pricingUnit:'box' as const,sizeWidthFt:2,sizeHeightFt:4,tileWidthMm:610,tileHeightMm:1219,piecesPerBox:2,coveragePerBoxSqft:15.99,areaBilling:true,areaRateSqft:27}
+  const l=computeLine(spec,432,6,'box')
+  assert.equal(l.ok,true)
+  if(!l.ok)return
+  assert.equal(l.pieces,12)
+  assert.equal(l.coverageSqft,96)
+  assert.equal(l.amountPaise,259200)
+  assert.equal(l.pricingQty,6)
+  assert.equal(l.areaRate,27)
+  const t=computeInvoiceTotals({lines:[{amountPaise:l.amountPaise,taxRatePct:0}],charges:{loading:100,unloading:75,transport:250},received:3017})
+  assert.equal(t.chargesPaise,42500)
+  assert.equal(t.totalPaise,301700)
+  assert.equal(t.balancePaise,0)
+})
+test('marble and stone use exact feet, incompatible quantities are refused',()=>{
+  const spec={pricingUnit:'slab' as const,sizeWidthFt:6.5,sizeHeightFt:3,areaRateSqft:50,areaBilling:true}
+  const l=computeLine(spec,975,2,'slab')
+  assert.ok(l.ok)
+  assert.equal(l.coverageSqft,39)
+  assert.equal(l.amountPaise,195000)
+  assert.equal(computeLine(spec,975,2,'kg').ok,false)
+})
+
+test('voice identifies 2x4 feet merchandise and six boxes, not four square feet',()=>{
+  const product={id:1,variantId:null,name:'Glocy Parking Tile',aliases:'glossy parking tile, ग्लॉसी पार्किंग टाइल',status:'active',pricingUnit:'box',piecesPerBox:2,sizeWidthFt:2,sizeHeightFt:4,areaRateSqft:27} as RetailProduct
+  for(const text of ['glocy 2 x 4 feet tile 6 box','glossy parking tile 2*4 feet 6 box','6 बॉक्स ग्लॉसी पार्किंग टाइल 2 बाई 4 फीट']){
+    const result=parseQuickBillItem(text,[product])
+    assert.equal(result.kind,'add',text)
+    if(result.kind==='add'){assert.equal(result.quantity,6);assert.equal(result.unit,'box')}
+  }
 })

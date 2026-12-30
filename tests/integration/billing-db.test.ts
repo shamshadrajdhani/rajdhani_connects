@@ -12,7 +12,7 @@ const key = () => crypto.randomUUID()
 
 async function product(name: string, price: number, unit: string, stock: number, extra: Record<string, unknown> = {}) {
   const { saveProduct, productInputSchema } = await import('@/lib/server/retail-products')
-  const r = await saveProduct(admin, null, productInputSchema.parse({ categoryId, name, sellingPrice: price, purchasePrice: 0, pricingUnit: unit, stockQty: stock, taxRatePct: 0, ...extra }))
+  const r = await saveProduct(admin, null, productInputSchema.parse({ categoryId, name, sellingPrice: price, purchasePrice: 0, pricingUnit: unit, stockQty: stock, taxRatePct: 0, ...(unit==='box'?{piecesPerBox:2,coveragePerBoxSqft:16}:{}), ...extra }))
   assert.ok(r.ok, JSON.stringify(r))
   return r.id
 }
@@ -202,4 +202,23 @@ test('advance deposit, idempotent allocation, return and cancellation never doub
   const actual = await one("SELECT COALESCE(SUM(amount),0) t FROM invoice_payments WHERE customer_id=? AND method <> 'advance'", [c.id])
   assert.equal(Number(actual.t), 500)
   assert.equal(await stockOf(p), 10)
+})
+
+test('exact feet sale keeps boxes in stock and stores separate charges on invoice', async()=>{
+  const {createInvoice,getInvoice,cancelInvoice}=await import('@/lib/server/billing')
+  const id=await product('Glocy Parking Tile',0,'box',20,{sizeWidthFt:2,sizeHeightFt:4,piecesPerBox:2,areaRateSqft:27})
+  const r=await createInvoice(admin,{idempotencyKey:key(),items:[{productId:id,variantId:null,quantity:6,unit:'box'}],charges:{loading:100,transport:250,unloading:75},received:3017,expectedTotalPaise:301700})
+  assert.ok(r.ok,JSON.stringify(r))
+  const inv=await getInvoice(r.id)
+  assert.equal(inv!.items[0].coverageSqft,96)
+  assert.equal(inv!.items[0].pieces,12)
+  assert.equal(inv!.items[0].areaRateSqft,27)
+  assert.equal(inv!.items[0].lineAmount,2592)
+  assert.equal(inv!.loadingCharge,100)
+  assert.equal(inv!.transportCharge,250)
+  assert.equal(inv!.unloadingCharge,75)
+  assert.equal(inv!.totalAmount,3017)
+  assert.equal(await stockOf(id),14)
+  assert.ok((await cancelInvoice(admin,r.id,'test')).ok)
+  assert.equal(await stockOf(id),20)
 })

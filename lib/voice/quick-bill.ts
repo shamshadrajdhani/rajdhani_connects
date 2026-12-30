@@ -23,7 +23,7 @@ const translit: Record<string,string> = Object.fromEntries(Object.entries({
   'क':'k','ख':'kh','ग':'g','घ':'gh','ङ':'n','च':'ch','छ':'ch','ज':'j','झ':'jh','ञ':'n','ट':'t','ठ':'th','ड':'d','ढ':'dh','ण':'n','त':'t','थ':'th','द':'d','ध':'dh','न':'n','प':'p','फ':'f','ब':'b','भ':'bh','म':'m','य':'y','र':'r','ल':'l','व':'v','श':'sh','ष':'sh','स':'s','ह':'h','ळ':'l',
   'ा':'a','ि':'i','ी':'i','ु':'u','ू':'u','ृ':'ri','े':'e','ै':'ai','ो':'o','ौ':'au','ॉ':'o','ं':'n','ँ':'n','ः':'h','्':'','़':''
 }))
-const normalizedWords = (text: string) => splitDigitLetterRuns(normalizeVoiceText(text)).split(' ').filter(Boolean).map(w => numberWords[w] ?? w)
+const normalizedWords = (text: string) => splitDigitLetterRuns(normalizeVoiceText(text.replace(/[×*]/g,' x '))).split(' ').filter(Boolean).map(w => numberWords[w] ?? w)
 function sound(word: string): string {
   const latin = Array.from(word).map(c=>translit[c] ?? c).join('').replace(/^tiles$/,'tile').replace(/wh/g,'w').replace(/vh/g,'v')
   const consonants = latin.replace(/ph/g,'f').replace(/ck/g,'k').replace(/c(?=[eiy])/g,'s').replace(/c/g,'k').replace(/q/g,'k').replace(/x/g,'ks').replace(/sh/g,'s').replace(/w/g,'v').replace(/z/g,'j').replace(/([a-z])\1+/g,'$1').replace(/[aeiouy]/g,'').replace(/[^a-z]/g,'')
@@ -131,10 +131,11 @@ export function parseQuickBillItem(raw:string, products:RetailProduct[]):QuickVo
       for(let i=0;i<ns.length-1;i++){
         const a=ns[i],b=ns[i+1]
         if(b.start!==a.end+2||!['x','by','बाई','बाय'].includes(t[a.end+1]))continue
-        const mm=(v:number)=>v>=100?v:v*304.8
-        const near=(x:number,y:number)=>Math.abs(x-y)<=Math.max(12,y*0.06)
-        const sized=products.filter(p=>p.tileWidthMm&&p.tileHeightMm&&((near(p.tileWidthMm,mm(a.value))&&near(p.tileHeightMm,mm(b.value)))||(near(p.tileWidthMm,mm(b.value))&&near(p.tileHeightMm,mm(a.value)))))
-        hit=matchQuickProduct(t.filter((_,j)=>j<a.start||j>b.end).join(' '),sized)
+        const ftUnit=['feet','foot','ft','फीट','फिट','फुट'].includes(t[b.end+1])
+        const toFeet=(v:number)=>!ftUnit&&v>=100?v/304.8:v
+        const near=(x:number,y:number)=>Math.abs(x-y)<=Math.max(0.04,y*0.06)
+        const sized=products.filter(p=>{const width=p.sizeWidthFt??(p.tileWidthMm??0)/304.8,height=p.sizeHeightFt??(p.tileHeightMm??0)/304.8;return width>0&&height>0&&((near(width,toFeet(a.value))&&near(height,toFeet(b.value)))||(near(width,toFeet(b.value))&&near(height,toFeet(a.value))))})
+        hit=matchQuickProduct(t.filter((_,j)=>j<a.start||j>b.end+(ftUnit?1:0)).join(' '),sized)
         break
       }
     }

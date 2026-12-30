@@ -1,3 +1,4 @@
+import {areaRateFor} from '@/lib/retail/units'
 import { requireAdmin } from '@/lib/server/auth'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
@@ -22,8 +23,8 @@ export default async function ProductItemPage({ params }: { params: Promise<{ id
   const product = await getProduct(productId)
   if (!product) notFound()
   const [photos, categories, variants, movements] = await Promise.all([listProductImages(productId), listCategories(), listVariants(productId), listStockMovements(productId, 12)])
-  const unit = UNIT_LABELS[product.pricingUnit]
-  const spec = { pricingUnit: product.pricingUnit, piecesPerBox: product.piecesPerBox, coveragePerBoxSqft: product.coveragePerBoxSqft, tileWidthMm: product.tileWidthMm, tileHeightMm: product.tileHeightMm }
+  const unit = UNIT_LABELS[areaRateFor(product,product.sellingPrice)!=null?'sqft':product.pricingUnit]
+  const spec = product
 
   return (
     <div className="flex flex-col gap-5">
@@ -49,10 +50,10 @@ export default async function ProductItemPage({ params }: { params: Promise<{ id
           </div>
           <p className="text-[14px] text-lux-muted">{product.name}</p>
           <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-2">
-            <p className="text-[30px] font-extrabold leading-none tabular-nums tracking-tight text-lux-ink">{formatINR(product.sellingPrice)}</p>
+            <p className="text-[30px] font-extrabold leading-none tabular-nums tracking-tight text-lux-ink">{formatINR(areaRateFor(product,product.sellingPrice)??product.sellingPrice)}</p>
             <p className="text-[14px] font-semibold text-lux-muted">प्रति {unit.hi}</p>
             <span className={product.stockQty <= 0 ? 'rounded-full bg-lux-rose-soft px-3 py-1 text-[13px] font-bold text-lux-rose' : product.minStock > 0 && product.stockQty <= product.minStock ? 'rounded-full bg-lux-amber-soft px-3 py-1 text-[13px] font-bold text-lux-amber' : 'rounded-full bg-lux-green-soft px-3 py-1 text-[13px] font-bold text-lux-green'}>
-              स्टॉक {product.stockQty} {unit.hi}
+              स्टॉक {product.stockQty} {UNIT_LABELS[product.pricingUnit].hi}
             </span>
             {product.status === 'inactive' ? <span className="rounded-full bg-stone-200 px-3 py-1 text-[13px] font-bold text-stone-600">बंद</span> : null}
           </div>
@@ -80,7 +81,7 @@ export default async function ProductItemPage({ params }: { params: Promise<{ id
           </SectionCard>
 
           <SectionCard title="वेरिएंट" subtitle="एक ही सामान की दूसरी नाप, फिनिश या भाव">
-            <VariantManager productId={product.id} variants={variants} defaultUnit={product.pricingUnit} />
+            <VariantManager productId={product.id} variants={variants} defaultUnit={product.pricingUnit} areaMaterial={product.areaBilling||product.areaRateSqft!=null} />
           </SectionCard>
 
           <SectionCard title="स्टॉक का हिसाब" subtitle="आखिरी 12 बदलाव">

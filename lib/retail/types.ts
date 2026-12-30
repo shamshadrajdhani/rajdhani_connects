@@ -21,6 +21,10 @@ export interface PackSpec {
   pricingUnit: PricingUnit
   piecesPerBox?: number | null
   coveragePerBoxSqft?: number | null
+  sizeWidthFt?: number | null
+  sizeHeightFt?: number | null
+  areaRateSqft?: number | null
+  areaBilling?: boolean
   tileWidthMm?: number | null
   tileHeightMm?: number | null
 }
