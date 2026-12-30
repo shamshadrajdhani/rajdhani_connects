@@ -97,7 +97,8 @@ export const paymentInputSchema = z.object({
   method: z.string().optional(),
   note: z.preprocess((v) => (v === '' || v == null ? null : v), z.string().trim().max(255).nullable()),
   paidOn: z.preprocess((v) => (v === '' || v == null ? null : v), z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable()),
-  idempotencyKey: z.string().trim().min(8).max(70).nullish(),
+  idempotencyKey: z.string().trim().regex(/^[A-Za-z0-9-]{8,60}$/).nullish(),
+  kind: z.enum(['payment', 'deposit', 'apply']).optional(),
 })
 
 /**
@@ -109,21 +110,36 @@ export async function recordPayment(
   admin: Admin,
   input: z.infer<typeof paymentInputSchema>,
 ): Promise<{ ok: true; appliedPaise: number; invoiceIds: number[] } | { ok: false; error: string }> {
-  const method: PaymentMethod = isPaymentMethod(input.method) ? input.method : 'cash'
+  const kind = input.kind ?? 'payment'
+  if (kind !== 'apply' && !isPaymentMethod(input.method)) return { ok: false, error: 'पैसे मिलने का तरीका चुनें' }
+  if (kind !== 'payment' && !input.idempotencyKey) return { ok: false, error: 'दोबारा कोशिश करें' }
+  const method: PaymentMethod | 'advance' = kind === 'apply' ? 'advance' : (isPaymentMethod(input.method) ? input.method : 'cash')
   const amountPaise = toPaise(input.amount)
   const paidOn = input.paidOn ?? istToday()
   if (amountPaise <= 0) return { ok: false, error: 'राशि 0 से ज़्यादा हो' }
 
   try {
     return await withTransaction(async (conn) => {
-      const customer = await queryOne<{ id: number; name: string }>('SELECT id, name FROM customers WHERE id = ? LIMIT 1 FOR UPDATE', [input.customerId], conn)
+      const customer = await queryOne<{ id: number; name: string }>("SELECT id, name FROM customers WHERE id = ? AND status = 'active' LIMIT 1 FOR UPDATE", [input.customerId], conn)
       if (!customer) return { ok: false as const, error: 'ग्राहक नहीं मिला' }
       if (input.idempotencyKey) {
         // The customer row is locked, so a repeated tap waits here and then finds the first payment.
-        const posted = await query<{ invoice_id: number; amount: string | number }>('SELECT invoice_id, amount FROM invoice_payments WHERE idempotency_key LIKE ?', [`${input.idempotencyKey}#%`], conn)
-        if (posted.length > 0) return { ok: true as const, appliedPaise: posted.reduce((sum, p) => sum + toPaise(p.amount), 0), invoiceIds: posted.map((p) => Number(p.invoice_id)) }
+        const posted = await query<{ invoice_id: number | null; customer_id: number; amount: string | number; method: string; payment_kind: string }>('SELECT invoice_id, customer_id, amount, method, payment_kind FROM invoice_payments WHERE idempotency_key LIKE ?', [`${input.idempotencyKey}#%`], conn)
+        if (posted.length > 0) {
+          const expectedKind = kind === 'deposit' ? 'advance_deposit' : kind === 'apply' ? 'advance_apply' : 'invoice'
+          const postedAmount = posted.reduce((sum, p) => sum + toPaise(p.amount), 0)
+          if (posted.some(p => Number(p.customer_id) !== input.customerId || p.method !== method || p.payment_kind !== expectedKind || (input.invoiceId && Number(p.invoice_id) !== input.invoiceId)) || postedAmount !== amountPaise) return { ok: false as const, error: 'पहला भुगतान अलग जानकारी से दर्ज है — पेज फिर खोलें' }
+          return { ok: true as const, appliedPaise: postedAmount, invoiceIds: posted.flatMap(p => p.invoice_id == null ? [] : [Number(p.invoice_id)]) }
+        }
       }
 
+      if (kind === 'deposit') {
+        if (input.invoiceId) return { ok: false as const, error: 'अग्रिम जमा के लिए बिल न चुनें' }
+        await execute('INSERT INTO invoice_payments (invoice_id, customer_id, amount, method, note, paid_on, created_by_admin_id, idempotency_key, payment_kind) VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?)',
+          [input.customerId, fromPaise(amountPaise), method, input.note ?? 'अग्रिम जमा', paidOn, admin.adminId, `${input.idempotencyKey}#0`, 'advance_deposit'], conn)
+        await writeAudit({ actorType: 'admin', actorId: admin.adminId, action: 'customer.advance.deposit', entityType: 'customer', entityId: input.customerId, summary: `Advance ₹${fromPaise(amountPaise)}`, metadata: { method } }, conn)
+        return { ok: true as const, appliedPaise: amountPaise, invoiceIds: [] }
+      }
       const invoices = await query<{ id: number; invoice_number: string; balance_amount: string | number }>(
         input.invoiceId
           ? "SELECT id, invoice_number, balance_amount FROM invoices WHERE id = ? AND customer_id = ? AND status = 'final' AND balance_amount > 0 FOR UPDATE"
@@ -136,6 +152,13 @@ export async function recordPayment(
       if (totalOutstanding <= 0) return { ok: false as const, error: 'इस ग्राहक का कोई बकाया नहीं है' }
       if (amountPaise > totalOutstanding) {
         return { ok: false as const, error: `बकाया सिर्फ ₹${fromPaise(totalOutstanding).toLocaleString('en-IN')} है — इतना ही जमा लें` }
+      }
+
+      if (kind === 'apply') {
+        // Serialize deposits and allocations by the customer lock; lock ledger rows for a current read.
+        const entries = await query<{ amount: string | number; method: string; payment_kind: string }>("SELECT amount, method, payment_kind FROM invoice_payments WHERE customer_id = ? AND (payment_kind = 'advance_deposit' OR method = 'advance') FOR UPDATE", [input.customerId], conn)
+        const available = entries.reduce((sum, p) => sum + (p.payment_kind === 'advance_deposit' ? toPaise(p.amount) : -toPaise(p.amount)), 0)
+        if (amountPaise > available) return { ok: false as const, error: `अग्रिम में केवल ₹${fromPaise(available)} बाकी हैं` }
       }
 
       let remaining = amountPaise
@@ -153,15 +176,15 @@ export async function recordPayment(
           conn,
         )
         await execute(
-          'INSERT INTO invoice_payments (invoice_id, customer_id, amount, method, note, paid_on, created_by_admin_id, idempotency_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-          [inv.id, input.customerId, fromPaise(apply), method, input.note ?? `भुगतान — ${inv.invoice_number}`, paidOn, admin.adminId, input.idempotencyKey ? `${input.idempotencyKey}#${touched.length}` : null],
+          'INSERT INTO invoice_payments (invoice_id, customer_id, amount, method, note, paid_on, created_by_admin_id, idempotency_key, payment_kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          [inv.id, input.customerId, fromPaise(apply), method, input.note ?? `${kind === 'apply' ? 'अग्रिम से भुगतान' : 'भुगतान'} — ${inv.invoice_number}`, paidOn, admin.adminId, input.idempotencyKey ? `${input.idempotencyKey}#${touched.length}` : null, kind === 'apply' ? 'advance_apply' : 'invoice'],
           conn,
         )
         touched.push(inv.id)
         remaining -= apply
       }
       await writeAudit(
-        { actorType: 'admin', actorId: admin.adminId, action: 'payment.record', entityType: 'customer', entityId: input.customerId, summary: `Payment ₹${fromPaise(amountPaise)} from ${customer.name}`, metadata: { invoices: touched, method } },
+        { actorType: 'admin', actorId: admin.adminId, action: kind === 'apply' ? 'customer.advance.apply' : 'payment.record', entityType: 'customer', entityId: input.customerId, summary: `Payment ₹${fromPaise(amountPaise)} from ${customer.name}`, metadata: { invoices: touched, method } },
         conn,
       )
       return { ok: true as const, appliedPaise: amountPaise - remaining, invoiceIds: touched }
@@ -172,12 +195,18 @@ export async function recordPayment(
   }
 }
 
+export async function getCustomerAdvanceBalance(customerId: number): Promise<number> {
+  const row = await queryOne<{ amount: string | number }>("SELECT COALESCE(SUM(CASE WHEN payment_kind = 'advance_deposit' THEN amount WHEN method = 'advance' THEN -amount ELSE 0 END),0) AS amount FROM invoice_payments WHERE customer_id = ?", [customerId])
+  return toPaise(row?.amount ?? 0)
+}
+
 export interface CustomerPaymentRow {
   id: number
   invoiceId: number | null
   invoiceNumber: string | null
   amount: number
   method: string
+  paymentKind: string
   note: string | null
   paidOn: string
   createdAt: string
@@ -189,7 +218,7 @@ export interface CustomerPaymentRow {
 export async function listPayments(options: { customerId?: number; limit?: number } = {}): Promise<CustomerPaymentRow[]> {
   const limit = Math.min(Math.max(options.limit ?? 50, 1), 200)
   const rows = await query<Record<string, unknown>>(
-    `SELECT p.id, p.invoice_id, p.customer_id, p.amount, p.method, p.note, p.paid_on, p.created_at, i.invoice_number, c.name AS customer_name, a.name AS admin_name
+    `SELECT p.id, p.invoice_id, p.customer_id, p.amount, p.method, p.payment_kind, p.note, p.paid_on, p.created_at, i.invoice_number, c.name AS customer_name, a.name AS admin_name
      FROM invoice_payments p LEFT JOIN invoices i ON i.id = p.invoice_id LEFT JOIN customers c ON c.id = p.customer_id LEFT JOIN admins a ON a.id = p.created_by_admin_id
      ${options.customerId ? 'WHERE p.customer_id = ?' : ''} ORDER BY p.id DESC LIMIT ${limit}`,
     options.customerId ? [options.customerId] : [],
@@ -200,6 +229,7 @@ export async function listPayments(options: { customerId?: number; limit?: numbe
     invoiceNumber: (r.invoice_number as string | null) ?? null,
     amount: Number(r.amount) || 0,
     method: String(r.method),
+    paymentKind: String(r.payment_kind),
     note: (r.note as string | null) ?? null,
     paidOn: String(r.paid_on),
     createdAt: String(r.created_at),
