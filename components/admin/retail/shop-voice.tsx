@@ -8,6 +8,7 @@ import { adjustStockAction, askShopAction, recordPaymentAction } from '@/app/adm
 import { sellableKey } from '@/lib/retail/estimate'
 import { formatINR } from '@/lib/retail/money'
 import { PAYMENT_METHOD_LABELS, UNIT_LABELS, type CustomerRecord, type RetailProduct } from '@/lib/retail/types'
+import { matchQuickProduct, parseQuickBillItem } from '@/lib/voice/quick-bill'
 import { parseShopCommand, type ShopCommand } from '@/lib/voice/commands'
 import { speakHindi } from '@/lib/voice/use-speech'
 import { ProductPhoto } from './product-photo-picker'
@@ -22,6 +23,7 @@ export function ShopVoice({ products, customers, examples, hero = false }: { pro
   const [answer, setAnswer] = useState('')
   const [link, setLink] = useState<string | null>(null)
   const [choices, setChoices] = useState<RetailProduct[]>([])
+  const [billChoice, setBillChoice] = useState<{quantity:number;unit:import('@/lib/retail/types').PricingUnit|null}|null>(null)
   const [change, setChange] = useState<Change | null>(null)
   const [busy, setBusy] = useState(false)
   const key = useRef('')
@@ -47,13 +49,33 @@ export function ShopVoice({ products, customers, examples, hero = false }: { pro
       .finally(() => setBusy(false))
   }
 
+  function goBill(product:RetailProduct, quantity:number, unit:import('@/lib/retail/types').PricingUnit|null){
+    const params=new URLSearchParams({product:String(product.id),variant:String(product.variantId??0),qty:String(quantity),unit:unit??product.pricingUnit})
+    say(product.name+' बिल में जोड़ रहे हैं')
+    router.push('/admin/billing?'+params.toString())
+  }
+
   function handle(transcript: string) {
     setHeard(transcript)
     setAnswer('')
     setLink(null)
     setChoices([])
+    setBillChoice(null)
     setChange(null)
+    // Price questions retain SKU digits; never fall back from an unknown code to a different SKU.
+    if (/(?:भाव|रेट|कीमत|price|कितने का)/i.test(transcript)) {
+      const query = transcript.replace(/(^|\s)(?:भाव|रेट|कीमत|price|कितने का|बताओ|बता दो|क्या है|का|की|के)(?=\s|$)/gi,' ').trim()
+      const hit=matchQuickProduct(query,products)
+      if(hit.product)return speakPrice(hit.product)
+      if(hit.candidates.length){setChoices(hit.candidates);return say('सही सामान चुनें')}
+      if(/[0-9०-९]|\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)\b|जीरो|फाइव|सिक्स|सेवन/.test(query.toLowerCase()))return say('इस कोड का सामान नहीं मिला। पूरा नाम बोलें।')
+    }
     const command = parseShopCommand(transcript, context)
+    if(command.type==='unknown'||(command.type==='navigate'&&command.href==='/admin/billing')){
+      const quick=parseQuickBillItem(transcript,products)
+      if(quick.kind==='add')return goBill(quick.product,quick.quantity,quick.unit)
+      if(quick.kind==='choose'&&quick.quantity!=null){setChoices(quick.candidates);setBillChoice({quantity:quick.quantity,unit:quick.unit});return say('बिल के लिए सही सामान चुनें')}
+    }
     switch (command.type) {
       case 'navigate':
         say(command.say)
@@ -138,7 +160,7 @@ export function ShopVoice({ products, customers, examples, hero = false }: { pro
       {choices.length > 0 ? (
         <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3" role="group" aria-label="सही सामान चुनें">
           {choices.map((product) => (
-            <button key={sellableKey(product)} type="button" onClick={() => { setChoices([]); speakPrice(product) }} className="overflow-hidden rounded-2xl border border-lux-line text-left hover:border-lux-gold">
+            <button key={sellableKey(product)} type="button" onClick={() => { setChoices([]); if(billChoice)goBill(product,billChoice.quantity,billChoice.unit);else speakPrice(product) }} className="overflow-hidden rounded-2xl border border-lux-line text-left hover:border-lux-gold">
               <ProductPhoto product={product} className="aspect-[4/3] w-full rounded-none" />
               <span className="block p-2 text-[14.5px] font-bold leading-snug text-lux-ink">{product.hindiName || product.name}</span>
             </button>
