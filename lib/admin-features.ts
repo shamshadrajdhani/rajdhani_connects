@@ -16,6 +16,7 @@ export const FEATURES = {
   reports: { key: 'reports', href: '/admin/reports', label: 'रिपोर्ट', image: '/images/admin/reports.png' },
   estimator: { key: 'estimator', href: '/admin/estimator', label: 'मकान का हिसाब', image: '/images/admin/house.png' },
   rewards: { key: 'rewards', href: '/admin/rewards-engine', label: 'इनाम', image: '/images/admin/rewards.png' },
+  management: { key: 'management', href: '/admin/management', label: 'खरीद और गल्ला', image: '/images/admin/stock.png' },
   settings: { key: 'settings', href: '/admin/settings', label: 'सेटिंग', image: '/images/admin/settings.png' },
 } satisfies Record<string, AdminFeature>
 
@@ -29,7 +30,7 @@ export const HOME_FEATURES: AdminFeature[] = [
 ]
 
 export const FEATURE_GROUPS: { title: string; items: AdminFeature[] }[] = [
-  { title: 'रोज के काम', items: [FEATURES.newBill, FEATURES.bills, FEATURES.products, FEATURES.stock] },
+  { title: 'रोज के काम', items: [FEATURES.newBill, FEATURES.bills, FEATURES.products, FEATURES.stock, FEATURES.management] },
   { title: 'पैसे का हिसाब', items: [FEATURES.customers, FEATURES.accounts, FEATURES.reports] },
   { title: 'अन्य काम', items: [FEATURES.estimator, FEATURES.rewards, FEATURES.settings] },
 ]

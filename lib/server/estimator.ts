@@ -153,7 +153,7 @@ export async function saveHouseProject(admin: Admin, rawInput: unknown): Promise
       input.houseWidthFt,
       input.floors,
       input.wastagePct,
-      JSON.stringify(input.config),
+      JSON.stringify(config),
       JSON.stringify(spaces),
       JSON.stringify(result),
       total,
@@ -247,7 +247,7 @@ export async function getHouseProject(id: number): Promise<HouseProjectDetail | 
   }
   const wastagePct = row.wastage_pct == null ? 8 : Number(row.wastage_pct)
   const { settings, products } = await loadEstimatorContext()
-  // Recalculated with today's catalogue rates so the quotation is always current.
+  // Issued quotations retain the stored snapshot; draft calculations may use current rates.
   let saved: Partial<EstimateConfig> = {}
   try {
     saved = JSON.parse(String(row.config_json || '{}'))
@@ -255,7 +255,10 @@ export async function getHouseProject(id: number): Promise<HouseProjectDetail | 
     saved = {}
   }
   const config: EstimateConfig = { ...settings.estimate, ...saved, wastagePct }
-  const result = computeEstimate(spaces, products, config)
+  let result = computeEstimate(spaces, products, config)
+  if (row.status !== 'draft' && row.result_json) {
+    try { const snapshot = JSON.parse(String(row.result_json)) as EstimateResult; if (snapshot.totals && Array.isArray(snapshot.materials) && Array.isArray(snapshot.unassigned)) result = snapshot } catch { /* historical malformed snapshot: use recoverable estimate */ }
+  }
   return {
     id: Number(row.id),
     projectNumber: String(row.project_number),
@@ -294,6 +297,7 @@ export async function convertProjectToInvoice(
     const invoice = await queryOne<{ id: number; invoice_number: string; status: string }>('SELECT id, invoice_number, status FROM invoices WHERE id = ?', [project.convertedInvoiceId])
     if (invoice && invoice.status === 'final') return { ok: true, invoiceId: Number(invoice.id), invoiceNumber: invoice.invoice_number, duplicate: true }
   }
+  if (project.result.unassigned.length > 0) return { ok: false, error: 'सभी जगहों का सामान चुनें या अनचाही सतह हटाएं, फिर बिल बनाएं' }
   const items: { productId: number; variantId: number | null; quantity: number; unit: PricingUnit }[] = []
   for (const m of project.result.materials) {
     if (m.pricingQty > 0) items.push({ productId: m.productId, variantId: m.variantId, quantity: m.pricingQty, unit: m.pricingUnit })
@@ -309,7 +313,7 @@ export async function convertProjectToInvoice(
     customerMobile: project.customerMobile,
     items,
     discount: options.discount ?? null,
-    expectedTotalPaise: options.expectedTotalPaise,
+    expectedTotalPaise: options.expectedTotalPaise ?? project.result.totals.totalCostPaise,
     received: options.received ?? 0,
     paymentMethod: isPaymentMethod(options.paymentMethod) ? options.paymentMethod : 'cash',
     notes: `कोटेशन ${project.projectNumber} — ${project.title}`,

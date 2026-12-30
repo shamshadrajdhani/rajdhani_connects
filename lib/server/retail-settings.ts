@@ -1,5 +1,5 @@
 import { DEFAULT_ESTIMATE_CONFIG, type EstimateConfig } from '@/lib/retail/estimate'
-import { query } from './db'
+import { execute, query, withTransaction } from './db'
 
 export interface RetailSettings {
   shopName: string
@@ -81,18 +81,27 @@ const SETTING_KEYS: Record<string, string> = {
 }
 
 export async function saveRetailSettings(patch: Record<string, string | number | boolean | null | undefined>) {
+  const numericBounds: Record<string, [number, number]> = {
+    defaultTaxRatePct: [0,100], wastagePct: [0,30], adhesiveBagCoverageSqft: [0.01,100000],
+    adhesiveBedMm: [0.01,100], adhesiveBagKg: [0.01,1000], groutKgPerSqft: [0,100],
+    groutJointMm: [0,100], groutDensity: [0.01,100], groutPackKg: [0.01,1000],
+  }
   const entries: [string, string][] = []
   for (const [key, value] of Object.entries(patch)) {
     const settingKey = SETTING_KEYS[key]
     if (!settingKey || value === undefined) continue
+    const bounds = numericBounds[key]
+    if (bounds && (value === null || value === '' || typeof value === 'boolean' || !Number.isFinite(Number(value)) || Number(value) < bounds[0] || Number(value) > bounds[1])) throw new Error(`Invalid setting: ${key}`)
+    if (key === 'taxEnabled' && typeof value !== 'boolean' && value !== 0 && value !== 1 && value !== '0' && value !== '1') throw new Error('Invalid tax setting')
+    if (key.endsWith('ProductId') && value !== null && value !== '' && (!Number.isSafeInteger(Number(value)) || Number(value) < 0)) throw new Error(`Invalid product: ${key}`)
+    if (key === 'shopName' && (typeof value !== 'string' || !value.trim())) throw new Error('Shop name is required')
     entries.push([settingKey, value === null ? '' : typeof value === 'boolean' ? (value ? '1' : '0') : String(value).slice(0, 2000)])
   }
-  for (const [settingKey, value] of entries) {
-    await query(
-      'INSERT INTO retail_settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)',
-      [settingKey, value],
-    )
-  }
+  await withTransaction(async (conn) => {
+    for (const [settingKey, value] of entries) {
+      await execute('INSERT INTO retail_settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)', [settingKey, value], conn)
+    }
+  })
   return entries.length
 }
 

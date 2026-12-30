@@ -13,6 +13,7 @@ export type BillingResult<T> = ({ ok: true } & T) | { ok: false; error: string }
 const pricingUnitOf = (value: unknown): PricingUnit => (isPricingUnit(value) ? value : 'piece')
 
 const unitSchema = z.string().refine(isPricingUnit, 'यूनिट ठीक नहीं')
+const tenderSchema = z.object({ method: z.enum(['cash', 'upi', 'card', 'bank', 'other']), amount: z.coerce.number().positive().max(1_000_000_000) })
 
 export const invoiceInputSchema = z.object({
   idempotencyKey: z.string().trim().min(8, 'बिल की पहचान नहीं मिली').max(80),
@@ -30,6 +31,7 @@ export const invoiceInputSchema = z.object({
   discount: z.preprocess((v) => (v == null || v === '' ? null : v), z.object({ type: z.enum(['amount', 'percent']), value: z.coerce.number().min(0).max(100_000_000) }).nullable()),
   received: z.coerce.number().min(0).max(1_000_000_000).default(0),
   paymentMethod: z.string().optional(),
+  payments: z.array(tenderSchema).max(5).optional(),
   notes: z.preprocess((v) => (v === '' || v == null ? null : v), z.string().trim().max(500).nullable()),
   /** The total the admin approved on screen. The bill is refused if today's rates give another figure. */
   expectedTotalPaise: z.number().int().min(0).nullish(),
@@ -151,6 +153,8 @@ export async function createInvoice(admin: Admin, rawInput: unknown): Promise<Bi
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? 'बिल की जानकारी ठीक नहीं' }
   const input = parsed.data
   const method: PaymentMethod = isPaymentMethod(input.paymentMethod) ? input.paymentMethod : 'cash'
+  const tenderPaise = input.payments?.reduce((sum, payment) => sum + toPaise(payment.amount), 0)
+  if (tenderPaise !== undefined && (tenderPaise !== toPaise(input.received) || new Set(input.payments!.map((p) => p.method)).size !== input.payments!.length)) return { ok: false, error: 'भुगतान की रकम या तरीके सही करें' }
   // Read before the transaction: asking the pool for a second connection while holding one can
   // exhaust the pool and freeze every request, including the contractor app's.
   const settings = await getRetailSettings()
@@ -186,6 +190,7 @@ export async function createInvoice(admin: Admin, rawInput: unknown): Promise<Bi
       if (input.expectedTotalPaise != null && input.expectedTotalPaise !== totals.totalPaise) {
         return { ok: false as const, error: `भाव बदल गया है — अब कुल ₹${fromPaise(totals.totalPaise).toLocaleString('en-IN')} है। पेज फिर से खोलकर जांचें` }
       }
+      if (toPaise(input.received) > totals.totalPaise) return { ok: false as const, error: 'जमा राशि बिल से अधिक है' }
       if (totals.balancePaise > 0 && !input.customerId) return { ok: false as const, error: 'उधार के लिए ग्राहक चुनें — या पूरा पैसा जमा करें' }
 
       const today = istToday()
@@ -208,7 +213,7 @@ export async function createInvoice(admin: Admin, rawInput: unknown): Promise<Bi
           fromPaise(totals.receivedPaise),
           fromPaise(totals.balancePaise),
           totals.paymentStatus,
-          method,
+          input.payments && input.payments.length > 1 ? 'mixed' : input.payments?.[0]?.method ?? method,
           input.notes,
           input.source,
           input.sourceProjectId,
@@ -263,10 +268,11 @@ export async function createInvoice(admin: Admin, rawInput: unknown): Promise<Bi
         )
       }
 
-      if (totals.receivedPaise > 0) {
+      const tenders = input.payments ?? (totals.receivedPaise > 0 ? [{ method, amount: fromPaise(totals.receivedPaise) }] : [])
+      for (const tender of tenders) {
         await execute(
           'INSERT INTO invoice_payments (invoice_id, customer_id, amount, method, note, paid_on, created_by_admin_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
-          [invoiceId, input.customerId, fromPaise(totals.receivedPaise), method, `बिल के समय जमा — ${invoiceNumber}`, today, admin.adminId],
+          [invoiceId, input.customerId, fromPaise(toPaise(tender.amount)), tender.method, `बिल के समय जमा — ${invoiceNumber}`, today, admin.adminId],
           conn,
         )
       }
@@ -481,6 +487,7 @@ export const draftInputSchema = z.object({
   discount: z.object({ type: z.enum(['amount', 'percent']), value: z.number().min(0) }).nullable().default(null),
   received: z.number().min(0).default(0),
   paymentMethod: z.string().max(20).default('cash'),
+  payments: z.array(tenderSchema).max(5).optional(),
   notes: z.string().max(500).nullable().default(null),
 })
 export type BillDraft = z.infer<typeof draftInputSchema>

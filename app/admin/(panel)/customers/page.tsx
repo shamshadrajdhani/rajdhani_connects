@@ -2,21 +2,24 @@ import Link from 'next/link'
 import { BookOpen, IndianRupee, ReceiptText, Search, UserPlus, Users } from 'lucide-react'
 import { CustomerForm } from '@/components/admin/retail/customer-form'
 import { formatINR } from '@/lib/retail/money'
-import { listCustomers } from '@/lib/server/customers'
+import { getCustomerSummary, listCustomers } from '@/lib/server/customers'
 
 export const metadata = { title: 'ग्राहक — Rajdhani Admin' }
 
-export default async function CustomersPage({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
-  const { q } = await searchParams
-  const customers = await listCustomers(q)
-  const totalOutstanding = customers.reduce((sum, c) => sum + c.outstandingPaise, 0)
+export default async function CustomersPage({ searchParams }: { searchParams: Promise<{ q?: string; page?: string }> }) {
+  const { q, page: rawPage } = await searchParams
+  const page = Math.max(1, Math.min(100000, Math.floor(Number(rawPage) || 1)))
+  const size = 48
+  const [customers, summary] = await Promise.all([listCustomers(q, { limit: size, offset: (page - 1) * size }), getCustomerSummary(q)])
+  const totalOutstanding = summary.outstandingPaise
+  const nextHref = (n: number) => `/admin/customers?q=${encodeURIComponent(q ?? '')}&page=${n}`
 
   return (
     <div className="flex flex-col gap-5">
       <header>
         <p className="text-[13px] font-bold uppercase tracking-[0.14em] text-lux-gold">ग्राहक · Customers</p>
         <h1 className="text-balance text-3xl font-extrabold tracking-tight text-lux-ink">ग्राहकों की सूची</h1>
-        <p className="mt-1 text-[15px] text-lux-muted">{customers.length} ग्राहक · कुल बाकी {formatINR(totalOutstanding / 100)}</p>
+        <p className="mt-1 text-[15px] text-lux-muted">{summary.count} ग्राहक · कुल बाकी {formatINR(totalOutstanding / 100)}</p>
       </header>
 
       <details className="rounded-[28px] border border-dashed border-lux-gold/60 bg-lux-gold-soft/40 p-4 sm:p-5">
@@ -51,7 +54,7 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
               <article key={customer.id} className="flex flex-col gap-3 rounded-[24px] border border-lux-line bg-lux-card p-4 transition-colors hover:border-lux-gold/60">
                 <div className="flex items-center gap-3">
                   <span className="flex size-12 shrink-0 items-center justify-center rounded-full bg-lux-gold-soft text-[17px] font-extrabold text-lux-gold" aria-hidden="true">
-                    {customer.name.slice(0, 1)}
+                    {customer.photoUrl ? <img src={customer.photoUrl} alt="" className="size-12 rounded-full object-cover" /> : customer.name.slice(0, 1)}
                   </span>
                   <div className="min-w-0 flex-1">
                     <h2 className="truncate text-[17px] font-extrabold text-lux-ink">{customer.name}</h2>
@@ -84,6 +87,10 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
           })}
         </section>
       )}
+      <nav className="flex justify-between gap-2" aria-label="ग्राहक पेज">
+        {page > 1 && <Link href={nextHref(page - 1)} className="rounded-xl border border-lux-line p-3">पिछला</Link>}
+        {page * size < summary.count && <Link href={nextHref(page + 1)} className="rounded-xl border border-lux-line p-3">अगला</Link>}
+      </nav>
     </div>
   )
 }

@@ -81,7 +81,7 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
           <h1 className="text-balance text-3xl font-extrabold tracking-tight text-lux-ink">दुकान में कितना माल है</h1>
           <p className="mt-1 text-[15px] text-lux-muted">{counts.out} सामान खत्म · {counts.low} सामान कम</p>
         </div>
-        <Link href="/admin/products" className="inline-flex min-h-12 items-center justify-center gap-2 rounded-2xl border border-lux-line bg-lux-card px-4 text-[14px] font-bold text-lux-ink hover:bg-lux-gold-soft">
+        <Link href="/admin/management#purchase" className="inline-flex min-h-12 items-center justify-center gap-2 rounded-2xl border border-lux-line bg-lux-card px-4 text-[14px] font-bold text-lux-ink hover:bg-lux-gold-soft">
           <PackagePlus className="size-4" aria-hidden="true" /> नया माल जोड़ें
         </Link>
       </header>

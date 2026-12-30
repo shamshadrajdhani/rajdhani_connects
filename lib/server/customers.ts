@@ -41,15 +41,22 @@ function mapCustomer(row: CustomerRow): CustomerRecord {
   }
 }
 
-export async function listCustomers(search?: string): Promise<(CustomerRecord & { invoiceCount: number })[]> {
+export async function listCustomers(search?: string, page?: { limit: number; offset: number }): Promise<(CustomerRecord & { invoiceCount: number })[]> {
   const term = (search ?? '').trim()
+  const paging = page ? ` LIMIT ${Math.max(1, Math.min(200, Math.floor(page.limit)))} OFFSET ${Math.max(0, Math.floor(page.offset))}` : ''
   const rows = term
     ? await query<CustomerRow>(
-        `${CUSTOMER_SELECT} WHERE c.status = 'active' AND (c.name LIKE ? OR c.mobile LIKE ?) ORDER BY c.name LIMIT 300`,
+        `${CUSTOMER_SELECT} WHERE c.status = 'active' AND (c.name LIKE ? OR c.mobile LIKE ?) ORDER BY c.name, c.id${paging}`,
         [`%${term}%`, `%${term}%`],
       )
-    : await query<CustomerRow>(`${CUSTOMER_SELECT} WHERE c.status = 'active' ORDER BY c.name LIMIT 300`)
+    : await query<CustomerRow>(`${CUSTOMER_SELECT} WHERE c.status = 'active' ORDER BY c.name, c.id${paging}`)
   return rows.map((r) => ({ ...mapCustomer(r), invoiceCount: Number(r.invoice_count) || 0 }))
+}
+
+export async function getCustomerSummary(search?: string) {
+  const term = (search ?? '').trim()
+  const row = await queryOne<{ count: number; outstanding: number | string }>(`SELECT COUNT(*) AS count, COALESCE(SUM((SELECT COALESCE(SUM(i.balance_amount),0) FROM invoices i WHERE i.customer_id=c.id AND i.status='final')),0) AS outstanding FROM customers c WHERE c.status='active' ${term ? 'AND (c.name LIKE ? OR c.mobile LIKE ?)' : ''}`, term ? [`%${term}%`, `%${term}%`] : [])
+  return { count: Number(row?.count ?? 0), outstandingPaise: toPaise(row?.outstanding ?? 0) }
 }
 
 export async function getCustomer(id: number): Promise<(CustomerRecord & { invoiceCount: number }) | null> {
@@ -62,7 +69,7 @@ export const customerInputSchema = z.object({
   mobile: z.preprocess((v) => (v === '' || v == null ? null : String(v).replace(/\D/g, '')), z.string().max(15, 'मोबाइल नंबर ठीक नहीं').nullable()),
   address: z.preprocess((v) => (v === '' || v == null ? null : v), z.string().trim().max(255).nullable()),
   notes: z.preprocess((v) => (v === '' || v == null ? null : v), z.string().trim().max(500).nullable()),
-  photoUrl: z.preprocess((v) => (v === '' || v == null ? null : v), z.string().max(500).nullable()),
+  photoUrl: z.preprocess((v) => (v === '' || v === null ? null : v), z.string().max(500).nullable().optional()),
 })
 
 export async function saveCustomer(admin: Admin, id: number | null, input: z.infer<typeof customerInputSchema>): Promise<{ ok: true; id: number; name: string } | { ok: false; error: string }> {
@@ -72,12 +79,12 @@ export async function saveCustomer(admin: Admin, id: number | null, input: z.inf
     if (dup) return { ok: false, error: `यह मोबाइल नंबर पहले से ${dup.name} के नाम पर है` }
   }
   if (id) {
-    const res = await execute('UPDATE customers SET name = ?, mobile = ?, address = ?, notes = ?, photo_url = ? WHERE id = ?', [input.name, input.mobile, input.address, input.notes, input.photoUrl, id])
+    const res = await execute('UPDATE customers SET name = ?, mobile = ?, address = ?, notes = ?, photo_url = CASE WHEN ? THEN photo_url ELSE ? END WHERE id = ?', [input.name, input.mobile, input.address, input.notes, input.photoUrl === undefined, input.photoUrl ?? null, id])
     if (res.affectedRows === 0) return { ok: false, error: 'ग्राहक नहीं मिला' }
     await writeAudit({ actorType: 'admin', actorId: admin.adminId, action: 'customer.update', entityType: 'customer', entityId: id, summary: `Customer updated: ${input.name}` })
     return { ok: true, id, name: input.name }
   }
-  const res = await execute('INSERT INTO customers (name, mobile, address, notes, photo_url, created_by_admin_id) VALUES (?, ?, ?, ?, ?, ?)', [input.name, input.mobile, input.address, input.notes, input.photoUrl, admin.adminId])
+  const res = await execute('INSERT INTO customers (name, mobile, address, notes, photo_url, created_by_admin_id) VALUES (?, ?, ?, ?, ?, ?)', [input.name, input.mobile, input.address, input.notes, input.photoUrl ?? null, admin.adminId])
   const newId = Number(res.insertId)
   await writeAudit({ actorType: 'admin', actorId: admin.adminId, action: 'customer.create', entityType: 'customer', entityId: newId, summary: `Customer created: ${input.name}` })
   return { ok: true, id: newId, name: input.name }

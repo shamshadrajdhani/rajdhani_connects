@@ -133,6 +133,7 @@ export function EstimatorWorkspace({
   const [spaces, setSpaces] = useState<SpaceInput[]>(initial?.spaces ?? [])
   const [activeSpaceId, setActiveSpaceId] = useState<string | null>(null)
   const [description, setDescription] = useState('')
+  const lastDescription = useRef('')
   const [heard, setHeard] = useState('')
   const [reply, setReply] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -182,11 +183,34 @@ export function EstimatorWorkspace({
 
   const applyParsed = useCallback(
     (text: string) => {
-      const parsed = parseHouseDescription(text, `v${Date.now().toString(36)}`)
+      const normalized = text.trim().toLowerCase().replace(/[।!?.,\s]+/g, ' ')
+      if (normalized === lastDescription.current) {
+        say('यह विवरण पहले जुड़ चुका है। नया कमरा जोड़ने के लिए कॉपी या कमरा जोड़ें दबाएं।')
+        return
+      }
+      const parsed = parseHouseDescription(text, `v${crypto.randomUUID().slice(0, 16)}`)
+      const correcting = /(?:नहीं|नही|\bnot\b)/i.test(text)
+      if (correcting) {
+        const next = parsed.spaces[0]
+        const candidates = next ? spaces.filter((s) => s.type === next.type && (activeSpaceId ? s.id === activeSpaceId : true)) : []
+        if (parsed.spaces.length !== 1 || candidates.length !== 1) { say('जिस कमरे की नाप बदलनी है, उसे खोलें और फिर पूरी सही नाप बोलें।'); return }
+        const target = candidates[0]
+        if (target.type === 'staircase') { say('सीढ़ी की नाप खोलकर सही करें।'); return }
+        setSpaces((prev) => prev.map((s) => s.id === target.id ? { ...s, lengthFt: next.lengthFt, widthFt: next.widthFt, assumed: next.assumed } : s))
+        lastDescription.current = normalized
+        setDescription('')
+        say('कमरे की नाप बदल दी — एक बार जांचें।')
+        return
+      }
       if (!parsed.matched) {
         say(parsed.warnings[0] ?? 'कमरों की जानकारी नहीं मिली — फिर से बोलिए')
         return
       }
+      if (parsed.houseLengthFt !== null && spaces.length > 0 && parsed.spaces.length > 0) {
+        say('इस प्रोजेक्ट में कमरे पहले से हैं। पूरी नाप दोबारा जोड़ने के बजाय कमरे अलग से जोड़ें या बदलें।')
+        return
+      }
+      lastDescription.current = normalized
       if (parsed.houseLengthFt != null) setHouseLengthFt(String(parsed.houseLengthFt))
       if (parsed.houseWidthFt != null) setHouseWidthFt(String(parsed.houseWidthFt))
       if (parsed.spaces.length > 0) {
@@ -198,7 +222,7 @@ export function EstimatorWorkspace({
       const msg = `${parsed.spaces.length} जगह जुड़ गईं${parsed.warnings.length > 0 ? ' — ' + parsed.warnings.join(' · ') : ''}`
       say(msg)
     },
-    [say],
+    [say, spaces, activeSpaceId],
   )
 
   const addRoom = useCallback((type: RoomType) => {
@@ -285,6 +309,7 @@ export function EstimatorWorkspace({
         if (!initial?.id) router.replace(`/admin/estimator/${id}`)
         else router.refresh()
       })
+      .catch(() => setError('हिसाब सेव नहीं हुआ। इंटरनेट जांचें और फिर कोशिश करें।'))
       .finally(() => setSaving(null))
   }
 
@@ -315,6 +340,7 @@ export function EstimatorWorkspace({
         speakHindi(`बिल बन गया ${res.invoiceNumber}`)
         router.push(`/admin/bills/${res.invoiceId}`)
       })
+      .catch(() => setError('बिल की स्थिति जांचें, फिर दोबारा कोशिश करें।'))
       .finally(() => setConverting(false))
   }
 

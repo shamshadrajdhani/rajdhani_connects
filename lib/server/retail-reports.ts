@@ -118,24 +118,39 @@ export async function getSalesReport(period: ReportPeriod): Promise<SalesReport>
       [range.start, range.end],
     ),
     queryOne<{ profit: number | string | null; costed_lines: number | string | null }>(
-      // Profit after the bill discount and returned goods, only when every line sold has a purchase price.
-      `SELECT SUM((ii.line_amount * (i.subtotal - i.discount_amount) / NULLIF(i.subtotal, 0) - ii.cost_rate * ii.pricing_qty)
-                * (1 - COALESCE((SELECT SUM(ri.pricing_qty) FROM invoice_return_items ri WHERE ri.invoice_item_id = ii.id), 0) / ii.pricing_qty)) AS profit,
-              CASE WHEN COUNT(*) > 0 AND SUM(ii.cost_rate IS NULL OR ii.cost_rate <= 0) = 0 THEN COUNT(*) ELSE 0 END AS costed_lines
-       FROM invoice_items ii JOIN invoices i ON i.id = ii.invoice_id WHERE i.status = 'final' AND i.created_at >= ? AND i.created_at < ?`,
-      [range.start, range.end],
+      `SELECT SUM(net_profit) AS profit, CASE WHEN COUNT(*) > 0 AND SUM(missing_cost) = 0 THEN COUNT(*) ELSE 0 END AS costed_lines FROM (
+        SELECT ii.line_amount * (i.subtotal - i.discount_amount) / NULLIF(i.subtotal,0) - ii.cost_rate * ii.pricing_qty AS net_profit,
+          IF(ii.cost_rate IS NULL OR ii.cost_rate <= 0,1,0) AS missing_cost
+        FROM invoice_items ii JOIN invoices i ON i.id=ii.invoice_id WHERE i.status='final' AND i.created_at >= ? AND i.created_at < ?
+        UNION ALL
+        SELECT -(ii.line_amount * (i.subtotal - i.discount_amount) / NULLIF(i.subtotal,0) / NULLIF(ii.pricing_qty,0) - ii.cost_rate) * ri.pricing_qty,
+          IF(ii.cost_rate IS NULL OR ii.cost_rate <= 0,1,0)
+        FROM invoice_return_items ri JOIN invoice_returns r ON r.id=ri.return_id JOIN invoice_items ii ON ii.id=ri.invoice_item_id JOIN invoices i ON i.id=r.invoice_id
+        WHERE i.status='final' AND r.created_at >= ? AND r.created_at < ?
+      ) profit_movements`,
+      [range.start, range.end, range.start, range.end],
     ),
     query<Record<string, unknown>>(
-      `SELECT ii.product_name, ii.unit, SUM(ii.quantity) AS qty, SUM(ii.line_amount) AS amount
-       FROM invoice_items ii JOIN invoices i ON i.id = ii.invoice_id WHERE i.status = 'final' AND i.created_at >= ? AND i.created_at < ?
-       GROUP BY ii.product_name, ii.unit ORDER BY amount DESC LIMIT 6`,
-      [range.start, range.end],
+      `SELECT MAX(product_name) AS product_name, pricing_unit AS unit, SUM(qty) AS qty, SUM(amount) AS amount FROM (
+        SELECT ii.product_id, ii.variant_id, ii.product_name, ii.pricing_unit, ii.pricing_qty AS qty,
+          ROUND(ii.line_amount * (i.subtotal-i.discount_amount) / NULLIF(i.subtotal,0) * (1 + ii.tax_rate/100),2) AS amount
+        FROM invoice_items ii JOIN invoices i ON i.id=ii.invoice_id WHERE i.status='final' AND i.created_at >= ? AND i.created_at < ?
+        UNION ALL
+        SELECT ii.product_id, ii.variant_id, ii.product_name, ii.pricing_unit, -ri.pricing_qty, -ri.amount
+        FROM invoice_return_items ri JOIN invoice_returns r ON ri.return_id=r.id JOIN invoice_items ii ON ii.id=ri.invoice_item_id JOIN invoices i ON i.id=r.invoice_id
+        WHERE i.status='final' AND r.created_at >= ? AND r.created_at < ?
+      ) movements GROUP BY product_id, variant_id, pricing_unit, CASE WHEN product_id IS NULL THEN product_name ELSE '' END ORDER BY amount DESC LIMIT 6`,
+      [range.start, range.end, range.start, range.end],
     ),
     query<Record<string, unknown>>(
-      `SELECT COALESCE(NULLIF(ii.category_name, ''), 'अन्य') AS category, SUM(ii.line_amount) AS amount
-       FROM invoice_items ii JOIN invoices i ON i.id = ii.invoice_id WHERE i.status = 'final' AND i.created_at >= ? AND i.created_at < ?
-       GROUP BY category ORDER BY amount DESC LIMIT 8`,
-      [range.start, range.end],
+      `SELECT COALESCE(NULLIF(category_name,''),'अन्य') AS category, SUM(amount) AS amount FROM (
+        SELECT ii.category_name, ROUND(ii.line_amount * (i.subtotal-i.discount_amount) / NULLIF(i.subtotal,0) * (1+ii.tax_rate/100),2) AS amount
+        FROM invoice_items ii JOIN invoices i ON i.id=ii.invoice_id WHERE i.status='final' AND i.created_at >= ? AND i.created_at < ?
+        UNION ALL
+        SELECT ii.category_name,-ri.amount FROM invoice_return_items ri JOIN invoice_returns r ON r.id=ri.return_id JOIN invoice_items ii ON ii.id=ri.invoice_item_id JOIN invoices i ON i.id=r.invoice_id
+        WHERE i.status='final' AND r.created_at >= ? AND r.created_at < ?
+      ) movements GROUP BY category ORDER BY amount DESC LIMIT 8`,
+      [range.start, range.end, range.start, range.end],
     ),
     query<Record<string, unknown>>(
       "SELECT method, SUM(amount) AS amount FROM invoice_payments WHERE paid_on >= ? AND paid_on <= ? GROUP BY method ORDER BY amount DESC",

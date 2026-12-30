@@ -5,10 +5,10 @@ import { normalizeVoiceText } from './text'
 type Subject = RoomType | 'house'
 
 const ROOM_WORDS: [Subject, string][] = [
-  ['house', 'मकान घर प्लॉट प्लाट हाउस house plot'],
+  ['house', 'मकान घर प्लॉट प्लाट हाउस house plot makaan makan ghar'],
   ['bathroom', 'बाथरूम बाथरुम बाथरूम्स बाथरुम्स बाथ गुसलखाना bathroom bathrooms bath'],
   ['toilet', 'टॉयलेट टायलेट लैट्रिन शौचालय toilet toilets'],
-  ['kitchen', 'किचन किचेन रसोई रसोईघर kitchen'],
+  ['kitchen', 'किचन किचेन रसोई रसोईघर kitchen rasoi rasoyi rasoni'],
   ['bedroom', 'कमरे कमरा कमरों बेडरूम बेडरुम बेड रूम रुम bedroom bedrooms bed room rooms'],
   ['living', 'बैठक लिविंग लॉबी हॉल हाल living hall lobby'],
   ['drawing', 'ड्राइंग ड्राइंगरूम ड्रॉइंग drawing'],
@@ -38,8 +38,8 @@ const LONG = words('लंबा लंबी लम्बा लम्बी �
 const WIDE = words('चौड़ा चौड़ी चौड़ाई wide width')
 const HIGH = words('ऊंचा ऊंची ऊंचाई ऊँचाई height high तक')
 const STEP = words('स्टेप स्टेप्स पायदान सीढ़ी सीढ़ियां step steps')
-const LINK = words('का के की वाला वाले वाली')
-const FILLER = words('का के की में है हैं हो नाप साइज size लगभग करीब और वो यह बड़ा बड़े बड़ी छोटा छोटे छोटी मेन अटैच')
+const LINK = words('का के की वाला वाले वाली ka ke ki')
+const FILLER = words('ka ke ki mein hai aur का के की में है हैं हो नाप साइज size लगभग करीब और वो यह बड़ा बड़े बड़ी छोटा छोटे छोटी मेन अटैच')
 const GROUND = words('ग्राउंड ground नीचे')
 const STOREY = words('मंजिल मंज़िल फ्लोर floor तल')
 const ORDINALS = new Map([['पहली', 1], ['पहले', 1], ['first', 1], ['दूसरी', 2], ['दूसरे', 2], ['second', 2], ['तीसरी', 3], ['तीसरे', 3], ['third', 3]])
@@ -53,7 +53,7 @@ export interface HouseParseResult {
 }
 
 interface Measure { feet: number; raw: number; start: number; end: number; unit: boolean }
-interface Mention { type: Subject; start: number; end: number; count: number; dims: [number, number] | null; tileHeight: number | null; floorNo: number }
+interface Mention { type: Subject; start: number; end: number; count: number; dims: [number, number] | null; tileHeight: number | null; floorNo: number; stairWidth?: number; stairSteps?: number; tread?: number; riser?: number }
 
 /**
  * Turns a spoken house description into rooms with dimensions. Speech engines return no
@@ -63,10 +63,8 @@ interface Mention { type: Subject; start: number; end: number; count: number; di
 export function parseHouseDescription(text: string, idPrefix = 's'): HouseParseResult {
   const mentions: Mention[] = []
   let floorNo = 0
-  let stairWidth: number | null = null
-  let stairSteps: number | null = null
-  let stairFloor = 0
-  let stairSeen = false
+  const warnings: string[] = []
+  const correcting = /(?:नहीं|नही|\bnot\b)/i.test(text)
 
   for (const sentence of text.split(/[।!?\n]+|\.(?!\d)/)) {
     const classified = classifyVoiceTokens(sentence)
@@ -121,10 +119,6 @@ export function parseHouseDescription(text: string, idPrefix = 's'): HouseParseR
       const start = i
       if (type !== 'bedroom' && ROOM_SUFFIX.has(t[i + 1] ?? '')) i++
       else if (type === 'bedroom' && ROOM_SUFFIX.has(t[i + 1] ?? '') && !ROOM_SUFFIX.has(t[i])) i++
-      if (type === 'staircase') {
-        if (!stairSeen) stairFloor = floorNo
-        stairSeen = true
-      }
       found.push({ type, start, end: i, count: 1, dims: null, tileHeight: null, floorNo })
     }
 
@@ -136,7 +130,8 @@ export function parseHouseDescription(text: string, idPrefix = 's'): HouseParseR
       const touchesBefore = before && !before.dims && onlyFiller(before.end + 1, pair.start)
       const strictBefore = touchesBefore && !t.slice(before.end + 1, pair.start).some((w) => w === 'है' || w === 'हैं')
       const linkedAfter = after && LINK.has(t[pair.end + 1] ?? '') && !pairs.some((p) => p.start > pair.end && p.start < after.start)
-      const target = strictBefore ? before : linkedAfter ? after : touchesBefore ? before : after && after.start - pair.end <= 3 ? after : before && !before.dims ? before : null
+      const target = correcting && before && t.slice(before.end + 1, pair.start).some((w) => words('नहीं नही not').has(w))
+        ? before : strictBefore ? before : linkedAfter ? after : touchesBefore ? before : after && after.start - pair.end <= 3 ? after : before && !before.dims ? before : null
       if (target) {
         target.dims = pair.dims
         pair.used = true
@@ -153,20 +148,19 @@ export function parseHouseDescription(text: string, idPrefix = 's'): HouseParseR
     for (const m of single) {
       const near = t.slice(m.end + 1, m.end + 3)
       const lead = t.slice(Math.max(0, m.start - 3), m.start)
-      if (STEP.has(near[0] ?? '') && Number.isInteger(m.raw) && m.raw > 0) {
-        stairSteps ??= m.raw
-        stairSeen = true
-        continue
-      }
       const owner = [...found].reverse().find((r) => r.end < m.start)
       const widthWords = WIDE.has(near[0] ?? '') || lead.some((w) => WIDE.has(w))
-      if (widthWords && (owner?.type === 'staircase' || (!owner && stairSeen))) stairWidth ??= m.feet
-      else if (m.unit && (HIGH.has(near[0] ?? '') || lead.some((w) => HIGH.has(w))) && owner && owner.type !== 'house') owner.tileHeight = m.feet
+      if (owner?.type === 'staircase') {
+        const prior = t[m.start - 1] ?? ''
+        if (STEP.has(near[0] ?? '') && Number.isInteger(m.raw) && m.raw > 0 && m.raw <= 200 && !m.unit) owner.stairSteps = m.raw
+        else if (widthWords && m.unit) owner.stairWidth = m.feet
+        else if (m.unit && words('पायदान ट्रेड tread').has(prior)) owner.tread = m.feet
+        else if (m.unit && words('ऊंचाई ऊँचाई राइजर riser height').has(prior)) owner.riser = m.feet
+      } else if (m.unit && (HIGH.has(near[0] ?? '') || lead.some((w) => HIGH.has(w))) && owner && owner.type !== 'house') owner.tileHeight = m.feet
     }
     mentions.push(...found)
   }
 
-  const warnings: string[] = []
   const spaces: SpaceInput[] = []
   let seq = 0
   const nextId = () => `${idPrefix}${++seq}`
@@ -180,7 +174,7 @@ export function parseHouseDescription(text: string, idPrefix = 's'): HouseParseR
     }
     // "जगह" is a room only when it was given a size.
     if (m.type === 'staircase' || (m.type === 'other' && !m.dims)) return false
-    if (!Number.isInteger(m.count) || m.count < 1 || m.count > 20) m.count = 1
+    if (!Number.isInteger(m.count) || m.count < 1 || m.count > 80) { warnings.push('कमरों की संख्या ठीक से नहीं समझी — संख्या जांचें'); return false }
     totalOf.set(m.type, (totalOf.get(m.type) ?? 0) + m.count)
     return true
   })
@@ -189,14 +183,14 @@ export function parseHouseDescription(text: string, idPrefix = 's'): HouseParseR
   for (const room of rooms) {
     const type = room.type as RoomType
     for (let c = 0; c < room.count; c++) {
-      if (spaces.length >= 40) {
+      if (spaces.length >= 80) {
         warnings.push('बहुत ज़्यादा कमरे हैं — कृपया अलग-अलग जोड़ें')
         break
       }
       const index = (numbered.get(type) ?? 0) + 1
       numbered.set(type, index)
       const name = (totalOf.get(type) ?? 1) > 1 ? `${ROOM_PRESETS[type].hi} ${index}` : ROOM_PRESETS[type].hi
-      const round = (n: number) => Math.round(n * 100) / 100
+      const round = (n: number) => n
       const space = room.dims
         ? makeSpace(type, { id: nextId(), name, lengthFt: round(room.dims[0]), widthFt: round(room.dims[1]), assumed: false })
         : makeSpace(type, { id: nextId(), name, assumed: true })
@@ -205,17 +199,18 @@ export function parseHouseDescription(text: string, idPrefix = 's'): HouseParseR
         space.wallMode = 'partial'
         space.wallHeightFt = round(room.tileHeight)
       }
+      if (space.wallMode !== 'none' && room.tileHeight == null) { space.assumed = true; warnings.push(`${name}: दीवार की ऊंचाई अनुमानित है`) }
       spaces.push(space)
     }
   }
 
-  if (stairSeen) {
-    if (stairWidth === null || stairSteps === null) warnings.push('सीढ़ी की चौड़ाई या स्टेप की संख्या नहीं मिली — अनुमानित नाप लगाई है, ठीक करें')
-    const steps = stairSteps ?? 16
-    const stair = makeSpace('staircase', { id: nextId(), name: ROOM_PRESETS.staircase.hi })
-    stair.stairs = { ...stair.stairs!, widthFt: stairWidth ?? 4, steps, risers: steps + 1 }
-    stair.assumed = stairWidth === null || stairSteps === null
-    stair.floorNo = stairFloor
+  for (const [index, room] of mentions.filter((m) => m.type === 'staircase').entries()) {
+    const steps = room.stairSteps ?? 16
+    const stair = makeSpace('staircase', { id: nextId(), name: `सीढ़ी ${index + 1}` })
+    stair.stairs = { ...stair.stairs!, widthFt: room.stairWidth ?? 4, steps, risers: steps + 1, treadDepthFt: room.tread ?? 1, riserHeightFt: room.riser ?? 0.67 }
+    stair.assumed = room.stairWidth == null || room.stairSteps == null || room.tread == null || room.riser == null
+    if (stair.assumed) warnings.push(`${stair.name}: चौड़ाई, स्टेप, पायदान या राइजर की नाप अनुमानित है, जांचें`)
+    stair.floorNo = room.floorNo
     spaces.push(stair)
   }
 
