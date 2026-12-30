@@ -17,12 +17,13 @@ export function slabQuantity(lengthFt: number, widthFt: number, unit: PricingUni
 type Lot = { id: number; remainingQty: number }
 
 /** Returns exactly one eligible physical lot, or unassigned stock; never combines shades. */
-export function planLotSale(current: number, quantity: number, lots: Lot[]): { ok: true; lotId: number | null } | { ok: false; error: string } {
+export function planLotSale(current: number, quantity: number, lots: Lot[], requestedLotId?: number | null): { ok: true; lotId: number | null } | { ok: false; error: string } {
   const total = lotMilli(current)
   const qty = lotMilli(quantity)
   const assigned = lots.reduce((n, l) => n + lotMilli(l.remainingQty), 0)
   if (assigned > total) return { ok: false, error: 'बैच का हिसाब स्टॉक से नहीं मिल रहा — पहले स्टॉक जांचें' }
   if (qty <= 0 || qty > total) return { ok: false, error: 'इतना स्टॉक नहीं है' }
+  if(requestedLotId!=null){const chosen=lots.find(l=>l.id===requestedLotId);return chosen&&lotMilli(chosen.remainingQty)>=qty?{ok:true,lotId:chosen.id}:{ok:false,error:'चुने हुए बैच / स्लैब में पर्याप्त माल नहीं है।'}}
   if (qty <= total - assigned) return { ok: true, lotId: null }
   const match = [...lots].sort((a, b) => a.id - b.id).find(l => lotMilli(l.remainingQty) >= qty)
   if (match) return { ok: true, lotId: match.id }

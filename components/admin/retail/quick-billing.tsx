@@ -14,15 +14,16 @@ import { speakHindi } from '@/lib/voice/use-speech'
 import { VoiceButton } from './voice-button'
 
 type Category = {id:number;name:string;hindiName:string|null;imageUrl:string|null}
-type Line = {key:string;product:RetailProduct;quantity:string;unit:PricingUnit}
+type BillingLot = {id:number;productId:number;variantId:number|null;batchCode:string;shade:string|null;calibre:string|null;remainingQty:number;unit:PricingUnit}
+type Line = {key:string;product:RetailProduct;quantity:string;unit:PricingUnit;lotId?:number|null}
 const productKey=(p:RetailProduct)=>p.id+':'+(p.variantId??0)
 const title=(p:RetailProduct)=>p.name
 const lineKey=(p:RetailProduct,u:PricingUnit)=>productKey(p)+':'+u
 const makeLine=(p:RetailProduct,quantity:number,unit:PricingUnit):Line=>({key:lineKey(p,unit),product:p,quantity:String(quantity),unit})
 const qtyText=(n:number)=>String(Math.round(n*1000)/1000)
 
-export function QuickBilling({products,categories,defaultTaxRatePct,initialProductId,initialVariantId=null,initialQuantity=1,initialUnit=null,staffMode=false}:{
-  products:RetailProduct[];categories:Category[];defaultTaxRatePct:number|null;initialProductId:number|null;initialVariantId?:number|null;initialQuantity?:number;initialUnit?:PricingUnit|null;staffMode?:boolean
+export function QuickBilling({products,categories,defaultTaxRatePct,initialProductId,initialVariantId=null,initialQuantity=1,initialUnit=null,staffMode=false,lots=[]}:{
+  products:RetailProduct[];categories:Category[];defaultTaxRatePct:number|null;initialProductId:number|null;initialVariantId?:number|null;initialQuantity?:number;initialUnit?:PricingUnit|null;staffMode?:boolean;lots?:BillingLot[]
 }){
   const router=useRouter()
   const initial=products.filter(p=>p.id===initialProductId&&(initialVariantId===null||(p.variantId??0)===initialVariantId))
@@ -119,7 +120,7 @@ export function QuickBilling({products,categories,defaultTaxRatePct,initialProdu
     try{
       const result=await (staffMode?createStaffInvoiceAction:createInvoiceAction)({
         idempotencyKey:key.current,customerId:null,customerName:null,customerMobile:null,
-        items:lines.map(l=>({productId:l.product.id,variantId:l.product.variantId??null,quantity:Number(l.quantity),unit:l.unit})),
+        items:lines.map(l=>({productId:l.product.id,variantId:l.product.variantId??null,quantity:Number(l.quantity),unit:l.unit,lotId:l.lotId??null})),
         discount:null,received:totals.totalPaise/100,paymentMethod:method,notes:null,expectedTotalPaise:totals.totalPaise,source:'direct',sourceProjectId:null
       })
       if(!result.ok){setError(result.error);setUncertain(false);key.current='';speakHindi(result.error);return}
@@ -160,7 +161,7 @@ export function QuickBilling({products,categories,defaultTaxRatePct,initialProdu
         <button disabled={locked} aria-label="मात्रा बढ़ाएं" className="flex size-11 items-center justify-center rounded-xl bg-lux-canvas" onClick={()=>change(l.key,qtyText((Number(l.quantity)||0)+1))}><Plus className="size-5"/></button>
         <select disabled={locked} aria-label="इकाई" value={l.unit} onChange={e=>change(l.key,l.quantity,e.target.value as PricingUnit)} className="min-h-11 min-w-0 flex-1 rounded-xl border border-lux-line bg-lux-card px-2 font-semibold">{Array.from(new Set([...billingUnitsFor(l.product),l.unit])).map(u=><option key={u} value={u}>{UNIT_LABELS[u].hi}</option>)}</select>
         <button disabled={locked} aria-label={title(l.product)+' हटाएं'} className="flex size-11 shrink-0 items-center justify-center rounded-xl text-lux-rose" onClick={()=>setLines(prev=>prev.filter(i=>i.key!==l.key))}><Trash2 className="size-5"/></button>
-      </div>{l.error&&<p className="mt-2 text-sm font-bold text-lux-rose">{l.error}</p>}
+      </div>{lots.some(b=>Number(b.productId)===l.product.id&&Number(b.variantId??0)===Number(l.product.variantId??0))&&<select aria-label="बैच या स्लैब" disabled={locked} value={l.lotId??''} onChange={e=>setLines(prev=>prev.map(row=>row.key===l.key?{...row,lotId:e.target.value?Number(e.target.value):null}:row))} className="mt-2 min-h-11 w-full rounded-xl border border-lux-line bg-lux-card px-2 text-sm font-bold"><option value="">बैच / स्लैब अपने आप चुनें</option>{lots.filter(b=>Number(b.productId)===l.product.id&&Number(b.variantId??0)===Number(l.product.variantId??0)).map(b=><option key={b.id} value={b.id}>{[b.batchCode,b.shade,b.calibre].filter(Boolean).join(' · ')} — {b.remainingQty} {UNIT_LABELS[b.unit].hi}</option>)}</select>}{l.error&&<p className="mt-2 text-sm font-bold text-lux-rose">{l.error}</p>}
     </article>)}</section>}
     {!locked&&<section className="space-y-3">
       <label className="flex min-h-14 items-center gap-2 rounded-full border border-lux-line bg-lux-card px-4"><Search className="size-5 text-lux-muted"/><input value={search} onChange={e=>{setSearch(e.target.value);setLimit(8)}} placeholder="नाम या कोड खोजें" aria-label="सामान खोजें" className="w-full bg-transparent text-base outline-none"/></label>

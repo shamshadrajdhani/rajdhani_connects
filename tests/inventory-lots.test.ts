@@ -22,3 +22,9 @@ test('single batch planning honors FIFO only when a single physical lot covers t
   assert.equal(planLotSale(60,21,[{id:9,remainingQty:20},{id:3,remainingQty:20},{id:5,remainingQty:20}]).ok,false)
 })
 
+
+test('explicit batch selection respects product lot quantity',()=>{
+ assert.deepEqual(planLotSale(20,4,[{id:1,remainingQty:10},{id:2,remainingQty:6}],2),{ok:true,lotId:2})
+ assert.equal(planLotSale(20,7,[{id:1,remainingQty:10},{id:2,remainingQty:6}],2).ok,false)
+ assert.equal(planLotSale(20,1,[{id:1,remainingQty:10}],99).ok,false)
+})

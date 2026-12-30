@@ -28,6 +28,7 @@ export const invoiceInputSchema = z.object({
       variantId: z.preprocess((v) => (v === '' || v == null || v === 0 || v === '0' ? null : Number(v)), z.number().int().positive().nullable()),
       quantity: z.coerce.number().positive('मात्रा 0 से ज़्यादा हो').max(10_000_000),
       unit: unitSchema,
+      lotId:z.number().int().positive().nullish(),
     }),
   ).min(1, 'बिल में कम से कम एक सामान हो').max(120, 'बहुत ज़्यादा सामान एक बिल में'),
   discount: z.preprocess((v) => (v == null || v === '' ? null : v), z.object({ type: z.enum(['amount', 'percent']), value: z.coerce.number().min(0).max(100_000_000) }).nullable()),
@@ -60,6 +61,7 @@ interface LoadedItem {
   taxRatePct: number
   lineAmountPaise: number
   stockQtyOnHand: number
+  lotId?:number|null
 }
 
 function sizeLabelOf(widthMm: number | null | undefined, heightMm: number | null | undefined, thicknessMm?: number | null) {
@@ -141,6 +143,7 @@ async function loadItemForBilling(conn: Conn, item: z.infer<typeof invoiceInputS
       taxRatePct,
       lineAmountPaise: computed.amountPaise,
       stockQtyOnHand,
+      lotId:item.lotId??null,
     },
   }
 }
@@ -267,7 +270,7 @@ export async function createInvoice(admin: Admin, rawInput: unknown): Promise<Bi
 
         // Conditional update: the row only changes when enough stock is still there, so two
         // bills at the same moment can never take stock below zero.
-        const lotLabel=await consumeLotForSale(conn,admin,line.productId,line.variantId,line.pricingQty,Number(lineInsert.insertId))
+        const lotLabel=await consumeLotForSale(conn,admin,line.productId,line.variantId,line.pricingQty,Number(lineInsert.insertId),line.lotId)
         const stockUpdate = line.variantId
           ? await execute('UPDATE product_variants SET stock_qty = stock_qty - ? WHERE id = ? AND stock_qty >= ?', [line.pricingQty, line.variantId, line.pricingQty], conn)
           : await execute('UPDATE products SET stock_qty = stock_qty - ? WHERE id = ? AND stock_qty >= ?', [line.pricingQty, line.productId, line.pricingQty], conn)

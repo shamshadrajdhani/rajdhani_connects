@@ -41,10 +41,10 @@ export async function checkUnassignedReduction(conn:Conn,productId:number,varian
 }
 
 /** Called inside sale transaction BEFORE global stock decrement; records allocated physical batch. */
-export async function consumeLotForSale(conn:Conn,admin:Admin,productId:number,variantId:number|null,quantity:number,invoiceItemId:number):Promise<string|null>{
+export async function consumeLotForSale(conn:Conn,admin:Admin,productId:number,variantId:number|null,quantity:number,invoiceItemId:number,requestedLotId?:number|null):Promise<string|null>{
   const target=await lockTarget(conn,productId,variantId)
   const rows=await lockedLots(conn,productId,variantId)
-  const plan=planLotSale(target.stock,quantity,rows)
+  const plan=planLotSale(target.stock,quantity,rows,requestedLotId)
   if(!plan.ok)throw new LotStockError(target.name+': '+plan.error)
   if(plan.lotId===null)return null
   const lot=rows.find(l=>l.id===plan.lotId)!
@@ -150,3 +150,8 @@ export async function releaseInventoryLot(admin:Admin,raw:unknown){
   })}catch(error){return fail(error)}
 }
 
+
+/** Only sale-safe identifiers and labels: never expose purchase cost to cashiers. */
+export async function listBillingLots(){
+ return query<{id:number;productId:number;variantId:number|null;batchCode:string;shade:string|null;calibre:string|null;remainingQty:number;unit:PricingUnit}>("SELECT id,product_id AS productId,variant_id AS variantId,batch_code AS batchCode,shade,calibre,remaining_qty AS remainingQty,unit FROM retail_inventory_lots WHERE remaining_qty>0 ORDER BY id")
+}

@@ -1,3 +1,4 @@
+import { listBillingLots } from '@/lib/server/retail-lots'
 import { requireAdmin } from '@/lib/server/auth'
 import { QuickBilling } from '@/components/admin/retail/quick-billing'
 import { BillingWorkspace } from '@/components/admin/retail/billing-workspace'
@@ -15,7 +16,7 @@ export default async function BillingPage({ searchParams }: { searchParams: Prom
   const [products, categories, customers, settings, draft] = await Promise.all([listSellableProducts(), listCategories(), detail === '1' || draftKey ? listCustomers() : Promise.resolve([]), getRetailSettings(), draftKey ? getBillDraft(draftKey) : null])
   const productId = Number(product)
 
-  if (!draft && detail !== '1') return <QuickBilling key={[product??'',variant??'',qty??'',unit??''].join(':')} products={products} categories={categories.filter(c=>c.status==='active')} defaultTaxRatePct={settings.taxEnabled ? settings.defaultTaxRatePct : null} initialProductId={Number.isInteger(productId) && productId > 0 ? productId : null} initialVariantId={variant != null && Number.isInteger(Number(variant)) && Number(variant) >= 0 ? Number(variant) : null} initialQuantity={Number(qty) > 0 && Number(qty) <= 10_000_000 ? Number(qty) : 1} initialUnit={isPricingUnit(unit) ? unit : null} />
+  if (!draft && detail !== '1') return <QuickBilling lots={await listBillingLots()} key={[product??'',variant??'',qty??'',unit??''].join(':')} products={products} categories={categories.filter(c=>c.status==='active')} defaultTaxRatePct={settings.taxEnabled ? settings.defaultTaxRatePct : null} initialProductId={Number.isInteger(productId) && productId > 0 ? productId : null} initialVariantId={variant != null && Number.isInteger(Number(variant)) && Number(variant) >= 0 ? Number(variant) : null} initialQuantity={Number(qty) > 0 && Number(qty) <= 10_000_000 ? Number(qty) : 1} initialUnit={isPricingUnit(unit) ? unit : null} />
 
   return (
     <BillingWorkspace
