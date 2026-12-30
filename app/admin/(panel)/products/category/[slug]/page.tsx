@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/server/auth'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { ArrowLeft, Package, Plus } from 'lucide-react'
@@ -5,6 +6,7 @@ import { listCategories, listProducts } from '@/lib/server/retail-products'
 import { ProductCard } from '@/components/admin/retail/product-card'
 
 export default async function ProductCategoryPage({ params, searchParams }: { params: Promise<{ slug: string }>; searchParams: Promise<{ type?: string }> }) {
+  await requireAdmin()
   const [{ slug }, { type }] = await Promise.all([params, searchParams])
   const categories = await listCategories()
   const category = categories.find((c) => c.slug === slug)

@@ -1,9 +1,11 @@
+import { requireAdmin } from '@/lib/server/auth'
 import Link from 'next/link'
 import { ArrowLeft } from 'lucide-react'
 import { listCategories } from '@/lib/server/retail-products'
 import { ProductForm } from '@/components/admin/retail/product-form'
 
 export default async function NewProductPage({ searchParams }: { searchParams: Promise<{ category?: string }> }) {
+  await requireAdmin()
   const { category } = await searchParams
   const categories = await listCategories()
   const categoryId = Number(category)

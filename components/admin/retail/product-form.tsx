@@ -45,6 +45,8 @@ export function ProductForm({
     textureUrl: initial?.textureUrl ?? '',
     description: initial?.description ?? '',
     rewardPoints: initial?.rewardPoints ?? '',
+    schemeLabel: initial?.schemeLabel ?? '',
+    displayOrder: initial?.displayOrder ?? 0,
     status: initial?.status ?? 'active',
   }))
   const [message, setMessage] = useState<string | null>(null)
@@ -55,7 +57,7 @@ export function ProductForm({
 
   const set = (key: string, value: string | number) => setState((prev) => ({ ...prev, [key]: value }))
 
-  async function onPickImage(file: File | undefined) {
+  async function onPickImage(file: File | undefined, field: 'imageUrl' | 'textureUrl' = 'imageUrl') {
     if (!file) return
     setUploading(true)
     setError(null)
@@ -63,7 +65,7 @@ export function ProductForm({
       const form = new FormData()
       form.set('file', file)
       const result = await uploadRetailImageAction(form)
-      if (result.ok) set('imageUrl', result.url)
+      if (result.ok) set(field, result.url)
       else setError(result.error)
     } finally {
       setUploading(false)
@@ -214,6 +216,16 @@ export function ProductForm({
         </div>
       </SectionCard>
 
+      <details className="rounded-2xl border border-lux-line bg-lux-card p-4">
+        <summary className="cursor-pointer min-h-12 font-extrabold text-lux-ink">ठेकेदार कैटलॉग / Visualizer की सेटिंग</summary>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="स्कीम का नाम"><input className={inputCls} value={String(state.schemeLabel)} onChange={e=>set('schemeLabel',e.target.value)}/></Field>
+          <Field label="दिखाने का क्रम"><input className={inputCls} inputMode="numeric" value={String(state.displayOrder)} onChange={e=>set('displayOrder',e.target.value)}/></Field>
+          <Field label="टाइल सतह की सीधी फोटो"><input type="file" accept="image/*" disabled={uploading} onChange={e=>void onPickImage(e.target.files?.[0],'textureUrl')}/></Field>
+          {state.textureUrl&&<div><img src={String(state.textureUrl)} alt="टाइल की सतह" className="size-24 rounded-xl object-cover"/><button type="button" className={secondaryBtn} onClick={()=>set('textureUrl','')}>सतह की फोटो हटाएं</button></div>}
+          <Field label="सतह की फोटो का पता" className="sm:col-span-2"><input className={inputCls} value={String(state.textureUrl)} onChange={e=>set('textureUrl',e.target.value)}/></Field>
+        </div>
+      </details>
       <SectionCard title="और जानकारी">
         <Field label="विवरण">
           <textarea className={textareaCls} value={String(state.description)} onChange={(e) => set('description', e.target.value)} placeholder="प्रोडक्ट के बारे में छोटी जानकारी" />
@@ -235,7 +247,7 @@ export function ProductForm({
       {message ? <p role="status" className="rounded-2xl bg-lux-green-soft px-4 py-3 text-[15px] font-bold text-lux-green">{message}</p> : null}
 
       <div className="sticky bottom-3 z-10 flex gap-3">
-        <button type="button" onClick={submit} disabled={saving} className={`${goldBtn} flex-1 shadow-[0_16px_36px_-20px_rgba(24,24,27,0.6)]`}>
+        <button type="button" onClick={submit} disabled={saving || uploading} className={`${goldBtn} flex-1 shadow-[0_16px_36px_-20px_rgba(24,24,27,0.6)]`}>
           {saving ? <Loader2 className="size-5 animate-spin" aria-hidden="true" /> : <Save className="size-5" aria-hidden="true" />}
           {saving ? 'सेव हो रहा है…' : initial?.id ? 'बदलाव सेव करें' : 'प्रोडक्ट सेव करें'}
         </button>

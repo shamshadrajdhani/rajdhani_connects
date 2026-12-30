@@ -1,3 +1,4 @@
+import { RETAIL_LOT_TABLES_DDL } from './retail-lot-schema'
 import type { Pool, RowDataPacket } from 'mysql2/promise'
 
 /**
@@ -286,6 +287,11 @@ export const RETAIL_TABLES_DDL: string[] = [
 
 // Columns on the retail tables themselves, for databases that already ran an earlier build of this module.
 const RETAIL_COLUMNS: { table: string; column: string; ddl: string }[] = [
+  { table: 'admins', column: 'retail_access', ddl: "ALTER TABLE admins ADD COLUMN retail_access VARCHAR(20) NOT NULL DEFAULT 'full'" },
+  { table:'house_projects', column:'revision_root_id', ddl:'ALTER TABLE house_projects ADD COLUMN revision_root_id BIGINT UNSIGNED NULL' },
+  { table:'house_projects', column:'revision_no', ddl:'ALTER TABLE house_projects ADD COLUMN revision_no INT UNSIGNED NOT NULL DEFAULT 1, ADD UNIQUE KEY uq_house_revision (revision_root_id, revision_no)' },
+  { table:'house_projects', column:'issued_at', ddl:'ALTER TABLE house_projects ADD COLUMN issued_at DATETIME NULL' },
+  { table:'house_projects', column:'quote_shop_json', ddl:'ALTER TABLE house_projects ADD COLUMN quote_shop_json TEXT NULL' },
   { table: 'house_projects', column: 'config_json', ddl: 'ALTER TABLE house_projects ADD COLUMN config_json TEXT NULL AFTER wastage_pct' },
   { table: 'invoices', column: 'returned_amount', ddl: 'ALTER TABLE invoices ADD COLUMN returned_amount DECIMAL(14,2) NOT NULL DEFAULT 0 AFTER balance_amount' },
   { table: 'invoice_payments', column: 'payment_kind', ddl: "ALTER TABLE invoice_payments ADD COLUMN payment_kind VARCHAR(20) NOT NULL DEFAULT 'invoice'" },
@@ -335,7 +341,7 @@ async function addMissingColumns(pool: Pool, columns: typeof ADDITIVE_COLUMNS) {
 
 export async function runRetailMigrations(pool: Pool) {
   await addMissingColumns(pool, ADDITIVE_COLUMNS)
-  for (const ddl of RETAIL_TABLES_DDL) {
+  for (const ddl of [...RETAIL_TABLES_DDL, ...RETAIL_LOT_TABLES_DDL]) {
     await pool.query(ddl)
   }
   await addMissingColumns(pool, RETAIL_COLUMNS)

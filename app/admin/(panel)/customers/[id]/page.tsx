@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/server/auth'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { ArrowLeft, Phone } from 'lucide-react'
@@ -11,6 +12,7 @@ import { listInvoices } from '@/lib/server/billing'
 import { getCustomer, getCustomerAdvanceBalance, listPayments } from '@/lib/server/customers'
 
 export default async function CustomerDetailPage({ params }: { params: Promise<{ id: string }> }) {
+  await requireAdmin()
   const { id } = await params
   const customerId = Number(id)
   if (!Number.isInteger(customerId) || customerId <= 0) notFound()

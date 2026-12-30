@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/server/auth'
 import Link from 'next/link'
 import { ArrowLeft } from 'lucide-react'
 import { CategoryManager } from '@/components/admin/retail/category-manager'
@@ -6,6 +7,7 @@ import { listCategories } from '@/lib/server/retail-products'
 export const metadata = { title: 'श्रेणी प्रबंधन — Rajdhani Admin' }
 
 export default async function ProductCategoriesPage() {
+  await requireAdmin()
   const categories = await listCategories()
   return (
     <div className="flex flex-col gap-5">

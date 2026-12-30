@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/server/auth'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { ArrowLeft, Calculator, ChevronRight } from 'lucide-react'
@@ -14,6 +15,7 @@ import { StockForm } from '@/components/admin/retail/stock-form'
 import { SectionCard } from '@/components/admin/retail/form-ui'
 
 export default async function ProductItemPage({ params }: { params: Promise<{ id: string }> }) {
+  await requireAdmin()
   const { id } = await params
   const productId = Number(id)
   if (!Number.isInteger(productId) || productId <= 0) notFound()

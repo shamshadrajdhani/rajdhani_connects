@@ -1,3 +1,4 @@
+import { ManagementVoice } from '@/components/admin/retail/management-voice'
 import { randomUUID } from 'node:crypto'
 import { redirect } from 'next/navigation'
 import { requireAdmin } from '@/lib/server/auth'
@@ -49,6 +50,7 @@ export default async function ManagementPage({searchParams}:{searchParams:Promis
     <h1 className="text-3xl font-extrabold">दुकान का प्रबंधन</h1>
     {params.status==='ok'&&<p role="status" className="rounded-2xl bg-lux-green-soft p-3 font-bold text-lux-green">हिसाब सुरक्षित हो गया।</p>}
     {params.status==='error'&&<p role="alert" className="rounded-2xl bg-lux-rose-soft p-3 font-bold text-lux-rose">सेव नहीं हुआ। नाप, रकम, बकाया और आवश्यक जानकारी जांचें। दोबारा करने से पहले नीचे हिसाब देखें।</p>}
+    <ManagementVoice suppliers={data.suppliers.map(s=>({id:s.id,name:s.name}))} products={products.map(p=>({id:p.id,variantId:p.variantId,name:p.name,hindiName:p.hindiName,aliases:p.aliases,variantLabel:p.variantLabel,pricingUnit:p.pricingUnit,purchasePrice:p.purchasePrice}))} action={managementAction} initialKey={randomUUID()}/>
     <section id="cash" className={card}><h2 className="text-xl font-extrabold">आज का गल्ला</h2>
       <div className="grid grid-cols-2 gap-2"><div>नकद मिले <strong className="block">{formatINR(cash.received/100)}</strong></div><div>सप्लायर को नकद <strong className="block">{formatINR(cash.paid/100)}</strong></div><div>नकद खर्च <strong className="block">{formatINR(cash.expenses/100)}</strong></div><div>अपेक्षित गल्ला <strong className="block">{cash.expected===null?'गल्ला नहीं खोला':formatINR(cash.expected/100)}</strong></div></div>
       {!cash.day?<form action={managementAction} className="grid gap-2"><input type="hidden" name="action" value="cash-open"/><Amount name="amount" label="शुरू का गल्ला"/><button className={submit}>गल्ला खोलें</button></form>:cash.day.closed_at?<p>गल्ला बंद: गिने हुए {formatINR(Number(cash.day.counted_closing))} · बंद करते समय अपेक्षित {formatINR(Number(cash.day.expected_closing))}। बाद के लेनदेन से आज का वर्तमान हिसाब बदल सकता है।</p>:<form action={managementAction} className="grid gap-2"><input type="hidden" name="action" value="cash-close"/><Amount name="amount" label="गिने हुए नकद"/><label>अंतर का कारण<input name="note" className={field}/></label><button className={submit}>गल्ला बंद करें</button></form>}
@@ -67,3 +69,4 @@ export default async function ManagementPage({searchParams}:{searchParams:Promis
     <section className={card}><h2 className="text-xl font-extrabold">हाल के खर्च</h2>{data.expenses.map(p=><div key={p.id} className="flex justify-between border-b border-lux-line py-2"><span>{p.category} · {p.method}</span><strong>{formatINR(Number(p.amount))}</strong></div>)}</section>
   </div>
 }
+

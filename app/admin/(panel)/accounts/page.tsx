@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/server/auth'
 import Link from 'next/link'
 import { ArrowRight, Wallet } from 'lucide-react'
 import { SectionCard } from '@/components/admin/retail/form-ui'
@@ -9,6 +10,7 @@ import { getAccountsReport } from '@/lib/server/retail-reports'
 export const metadata = { title: 'पैसे का हिसाब — Rajdhani Admin' }
 
 export default async function AccountsPage() {
+  await requireAdmin()
   const report = await getAccountsReport()
 
   return (

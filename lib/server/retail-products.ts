@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { convertQuantity } from '@/lib/retail/units'
 import { isPricingUnit, PRICING_UNITS, type CategoryCard, type PricingUnit, type RetailProduct } from '@/lib/retail/types'
+import { checkUnassignedReduction } from './retail-lots'
 import { writeAudit } from './audit'
 import { execute, query, queryOne, withTransaction, type Conn } from './db'
 
@@ -33,6 +34,8 @@ type ProductRow = Record<string, unknown> & {
   tile_height_mm: number | null
   description: string | null
   reward_points: number | null
+  scheme_label?: string | null
+  display_order?: number
   status: 'active' | 'inactive'
   category_name?: string | null
   category_hindi_name?: string | null
@@ -78,6 +81,8 @@ export function mapProductRow(row: ProductRow): RetailProduct {
     textureUrl: row.texture_url,
     description: row.description,
     rewardPoints: row.reward_points,
+    schemeLabel: row.scheme_label ?? null,
+    displayOrder: n(row.display_order),
     status: row.status,
     categoryName: row.category_name ?? null,
     categoryHindiName: row.category_hindi_name ?? null,
@@ -280,6 +285,8 @@ export const productInputSchema = z.object({
   textureUrl: optionalText(500),
   description: optionalText(2000),
   rewardPoints: optionalNumber({ max: 10_000_000, int: true }),
+  schemeLabel: optionalText(80).optional(),
+  displayOrder: z.coerce.number().int().min(0).max(9999).optional(),
   status: z.enum(['active', 'inactive']).default('active'),
 })
 export type ProductInput = z.infer<typeof productInputSchema>
@@ -322,8 +329,9 @@ export async function saveProduct(admin: Admin, id: number | null, input: Produc
     // Inventory is stored in the current pricing unit. Never reinterpret posted stock.
     const changed = existing.pricing_unit !== input.pricingUnit || Number(existing.pieces_per_box ?? 0) !== Number(input.piecesPerBox ?? 0) || Number(existing.coverage_per_box ?? 0) !== Number(input.coveragePerBoxSqft ?? 0)
     if (changed && (Number(existing.stock_qty) !== 0 || await queryOne('SELECT id FROM inventory_movements WHERE product_id = ? AND variant_id IS NULL LIMIT 1', [id], conn))) return { ok: false as const, error: 'स्टॉक या पुराने लेनदेन वाले सामान की इकाई/पैकिंग सीधे नहीं बदल सकते। नई वैरिएंट बनाएं।' }
-    const keys = Object.keys(fields)
-    await execute(`UPDATE products SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, [...Object.values(fields), id], conn)
+    const changes = { ...fields, ...(input.schemeLabel !== undefined ? { scheme_label: input.schemeLabel } : {}), ...(input.displayOrder !== undefined ? { display_order: input.displayOrder } : {}) }
+    const keys = Object.keys(changes)
+    await execute(`UPDATE products SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, [...Object.values(changes), id], conn)
     await writeAudit({ actorType: 'admin', actorId: admin.adminId, action: 'product.update', entityType: 'product', entityId: id, summary: `Product updated: ${input.name}` }, conn)
     return { ok: true as const, id }
   })
@@ -331,9 +339,9 @@ export async function saveProduct(admin: Admin, id: number | null, input: Produc
   const openingStock = input.stockQty ?? 0
   const newId = await withTransaction(async (conn) => {
     const result = await execute(
-      `INSERT INTO products (category_id, name, hindi_name, aliases, brand, unit, subcategory, material, colour, finish, thickness_mm, purchase_price, selling_price, pricing_unit, pieces_per_box, coverage_per_box, tile_width_mm, tile_height_mm, stock_qty, min_stock, tax_rate, image_url, texture_url, description, reward_points, status, display_order)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(p.display_order), 0) + 1 FROM products p))`,
-      [fields.category_id, fields.name, fields.hindi_name, fields.aliases, fields.brand, fields.unit, fields.subcategory, fields.material, fields.colour, fields.finish, fields.thickness_mm, fields.purchase_price, fields.selling_price, fields.pricing_unit, fields.pieces_per_box, fields.coverage_per_box, fields.tile_width_mm, fields.tile_height_mm, openingStock, fields.min_stock, fields.tax_rate, fields.image_url, fields.texture_url, fields.description, fields.reward_points, fields.status],
+      `INSERT INTO products (category_id, name, hindi_name, aliases, brand, unit, subcategory, material, colour, finish, thickness_mm, purchase_price, selling_price, pricing_unit, pieces_per_box, coverage_per_box, tile_width_mm, tile_height_mm, stock_qty, min_stock, tax_rate, image_url, texture_url, description, reward_points, status, scheme_label, display_order)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, (SELECT COALESCE(MAX(p.display_order), 0) + 1 FROM products p)))`,
+      [fields.category_id, fields.name, fields.hindi_name, fields.aliases, fields.brand, fields.unit, fields.subcategory, fields.material, fields.colour, fields.finish, fields.thickness_mm, fields.purchase_price, fields.selling_price, fields.pricing_unit, fields.pieces_per_box, fields.coverage_per_box, fields.tile_width_mm, fields.tile_height_mm, openingStock, fields.min_stock, fields.tax_rate, fields.image_url, fields.texture_url, fields.description, fields.reward_points, fields.status, input.schemeLabel ?? null, input.displayOrder ?? null],
       conn,
     )
     const productId = Number(result.insertId)
@@ -428,6 +436,7 @@ export async function saveVariant(admin: Admin, productId: number, variantId: nu
 
 export const categoryInputSchema = z.object({
   name: z.string().trim().min(2, 'श्रेणी का नाम लिखें').max(80),
+  slug: z.preprocess(v=>typeof v==='string'&&v.trim()?v.trim().toLowerCase():undefined,z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(60).optional()),
   hindiName: optionalText(80),
   imageUrl: optionalText(500),
   displayOrder: z.coerce.number().int().min(0).max(100_000).default(0),
@@ -439,13 +448,14 @@ function slugifyCategory(name: string) {
 }
 
 export async function saveCategory(admin: Admin, id: number | null, input: z.infer<typeof categoryInputSchema>): Promise<{ ok: true; id: number } | { ok: false; error: string }> {
+  if (input.slug && await queryOne('SELECT id FROM product_categories WHERE slug = ? AND (? IS NULL OR id <> ?) LIMIT 1',[input.slug,id,id])) return { ok:false,error:'यह श्रेणी कोड पहले से मौजूद है' }
   if (id) {
-    const res = await execute('UPDATE product_categories SET name = ?, hindi_name = ?, image_url = ?, display_order = ?, status = ? WHERE id = ?', [input.name, input.hindiName, input.imageUrl, input.displayOrder, input.status, id])
+    const res = await execute('UPDATE product_categories SET name = ?, hindi_name = ?, image_url = ?, display_order = ?, status = ?, slug = COALESCE(?, slug) WHERE id = ?', [input.name, input.hindiName, input.imageUrl, input.displayOrder, input.status, input.slug??null, id])
     if (res.affectedRows === 0) return { ok: false, error: 'श्रेणी नहीं मिली' }
     await writeAudit({ actorType: 'admin', actorId: admin.adminId, action: 'category.update', entityType: 'product_category', entityId: id, summary: `Category updated: ${input.name}` })
     return { ok: true, id }
   }
-  let slug = slugifyCategory(input.name)
+  let slug = input.slug ?? slugifyCategory(input.name)
   for (let i = 2; i < 100; i++) {
     const exists = await queryOne<{ id: number }>('SELECT id FROM product_categories WHERE slug = ?', [slug])
     if (!exists) break
@@ -517,6 +527,7 @@ export async function adjustStock(
     if (!Number.isFinite(next) || next < 0) return { ok: false as const, error: `स्टॉक में ${current.toFixed(2)} ${pricingUnit} है — इतना कम नहीं कर सकते` }
     const delta = input.mode === 'set' ? next - current : input.mode === 'remove' ? -quantity : quantity
     if (Math.abs(delta) < 1e-9) return { ok: false as const, error: 'स्टॉक में कोई बदलाव नहीं' }
+    if(delta<0){const error=await checkUnassignedReduction(conn,input.productId,input.variantId,next);if(error)return {ok:false as const,error}}
     if (input.variantId) await execute('UPDATE product_variants SET stock_qty = ? WHERE id = ?', [next, input.variantId], conn)
     else await execute('UPDATE products SET stock_qty = ? WHERE id = ?', [next, input.productId], conn)
 

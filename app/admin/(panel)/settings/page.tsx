@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/server/auth'
 import { SettingsForm } from '@/components/admin/retail/settings-form'
 import { VoiceSettings } from '@/components/admin/retail/voice-settings'
 import { listProducts } from '@/lib/server/retail-products'
@@ -6,6 +7,7 @@ import { getRetailSettings } from '@/lib/server/retail-settings'
 export const metadata = { title: 'सेटिंग — Rajdhani Admin' }
 
 export default async function SettingsPage() {
+  await requireAdmin()
   const [settings, products] = await Promise.all([getRetailSettings(), listProducts()])
   const parentProducts = products.filter((p) => p.variantId == null).map((p) => ({ id: p.id, name: p.name, hindiName: p.hindiName, sellingPrice: p.sellingPrice, pricingUnit: p.pricingUnit }))
 

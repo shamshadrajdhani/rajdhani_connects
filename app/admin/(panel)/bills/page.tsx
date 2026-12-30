@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/server/auth'
 import Link from 'next/link'
 import { Calculator, Search } from 'lucide-react'
 import { listBillDrafts, listInvoices } from '@/lib/server/billing'
@@ -14,6 +15,7 @@ const STATUS_LINKS = [
 ]
 
 export default async function BillsPage({ searchParams }: { searchParams: Promise<{ q?: string; status?: string }> }) {
+  await requireAdmin()
   const { q, status } = await searchParams
   const [invoices, drafts] = await Promise.all([listInvoices({ search: q, status: status === 'final' || status === 'cancelled' ? status : undefined, limit: 200 }), listBillDrafts()])
   const total = invoices.filter((i) => i.status === 'final').reduce((sum, i) => sum + i.totalAmount, 0)

@@ -1,3 +1,4 @@
+import { RETAIL_ACCESS, type RetailAccess } from '@/lib/retail/access'
 import { z } from 'zod'
 import { execute, isDuplicateKeyError, query, queryOne } from './db'
 import { writeAudit } from './audit'
@@ -20,6 +21,7 @@ export interface AdminRow extends AdminOption {
   last_login_at: string | null
   created_at: string
   contractors: number
+  retail_access: RetailAccess
 }
 
 export const isSuperAdmin = (admin: Pick<AdminSession, 'role'>) => admin.role === 'super_admin'
@@ -27,17 +29,17 @@ export const isSuperAdmin = (admin: Pick<AdminSession, 'role'>) => admin.role ==
 /** Active admins, used for the "Added By" choice on contractor sign-up and contractor forms. */
 export async function listAdminOptions() {
   return query<AdminOption>(
-    "SELECT id, name, role FROM admins WHERE status = 'active' ORDER BY role = 'super_admin' DESC, name ASC",
+    "SELECT id, name, role FROM admins WHERE status = 'active' AND retail_access = 'full' ORDER BY role = 'super_admin' DESC, name ASC",
   )
 }
 
 export async function isActiveAdmin(id: number) {
-  return Boolean(await queryOne("SELECT 1 FROM admins WHERE id = ? AND status = 'active'", [id]))
+  return Boolean(await queryOne("SELECT 1 FROM admins WHERE id = ? AND status = 'active' AND retail_access = 'full'", [id]))
 }
 
 export async function listAdmins() {
   return query<AdminRow>(
-    `SELECT a.id, a.name, a.role, a.email, a.username, a.photo_url, a.status, a.last_login_at, a.created_at,
+    `SELECT a.id, a.name, a.role, a.retail_access, a.email, a.username, a.photo_url, a.status, a.last_login_at, a.created_at,
             (SELECT COUNT(*) FROM contractors c WHERE c.added_by_admin_id = a.id AND c.account_status <> 'archived') AS contractors
      FROM admins a ORDER BY a.role = 'super_admin' DESC, a.status = 'active' DESC, a.name ASC`,
   )
@@ -64,12 +66,14 @@ export const createAdminSchema = z.object({
   login,
   password: z.string().min(1, 'Choose a password.').max(200),
   role: z.enum(['admin', 'super_admin']).default('admin'),
+  retailAccess: z.enum(RETAIL_ACCESS).default('full'),
 })
 
 export const updateAdminSchema = z.object({
   name,
   login,
   role: z.enum(['admin', 'super_admin']),
+  retailAccess: z.enum(RETAIL_ACCESS).optional(),
   password: z.string().max(200).optional().transform((v) => (v ? v : null)),
 })
 
@@ -87,9 +91,10 @@ export async function createAdmin(actor: AdminSession, input: z.infer<typeof cre
   if (policy) return { ok: false as const, error: policy }
   const { email, username } = loginColumns(input.login)
   try {
+    const access = input.role === 'super_admin' ? 'full' : input.retailAccess
     const result = await execute(
-      `INSERT INTO admins (name, email, username, photo_url, password_hash, role, status) VALUES (?, ?, ?, ?, ?, ?, 'active')`,
-      [input.name, email, username, photoUrl, await hashPassword(input.password), input.role],
+      `INSERT INTO admins (name, email, username, photo_url, password_hash, role, retail_access, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'active')`,
+      [input.name, email, username, photoUrl, await hashPassword(input.password), input.role, access],
     )
     await writeAudit({
       actorType: 'admin',
@@ -116,12 +121,16 @@ export async function updateAdmin(actor: AdminSession, id: number, input: z.infe
     const policy = passwordPolicyError(input.password)
     if (policy) return { ok: false as const, error: policy }
   }
+  const existing = await queryOne<{retail_access:RetailAccess}>('SELECT retail_access FROM admins WHERE id=?',[id])
+  if(!existing) return {ok:false as const,error:'Admin not found.'}
+  const access = input.role === 'super_admin' ? 'full' : input.retailAccess ?? existing.retail_access
+  if (access !== 'full' && await queryOne('SELECT id FROM contractors WHERE added_by_admin_id=? LIMIT 1',[id])) return {ok:false as const,error:'यह एडमिन ठेकेदार रिकॉर्ड से जुड़ा है। नया स्टाफ अकाउंट बनाएं।'}
   const { email, username } = loginColumns(input.login)
   try {
     const result = await execute(
-      `UPDATE admins SET name = ?, email = ?, username = ?, photo_url = ?, role = ?${input.password ? ', password_hash = ?, failed_attempts = 0, locked_until = NULL' : ''}
+      `UPDATE admins SET name = ?, email = ?, username = ?, photo_url = ?, role = ?, retail_access = ?${input.password ? ', password_hash = ?, failed_attempts = 0, locked_until = NULL' : ''}
        WHERE id = ?`,
-      [input.name, email, username, photoUrl, input.role, ...(input.password ? [await hashPassword(input.password)] : []), id],
+      [input.name, email, username, photoUrl, input.role, access, ...(input.password ? [await hashPassword(input.password)] : []), id],
     )
     if (result.affectedRows === 0) return { ok: false as const, error: 'Admin not found.' }
   } catch (error) {
@@ -129,7 +138,7 @@ export async function updateAdmin(actor: AdminSession, id: number, input: z.infe
     if (message) return { ok: false as const, error: message }
     throw error
   }
-  if (input.password && id !== actor.adminId) await revokeAllSessions('admin', id)
+  if ((input.password || existing.retail_access !== access) && id !== actor.adminId) await revokeAllSessions('admin', id)
   await writeAudit({
     actorType: 'admin',
     actorId: actor.adminId,

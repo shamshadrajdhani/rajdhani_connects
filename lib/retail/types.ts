@@ -50,6 +50,8 @@ export interface RetailProduct extends PackSpec {
   textureUrl: string | null
   description: string | null
   rewardPoints: number | null
+  schemeLabel?: string | null
+  displayOrder?: number
   status: 'active' | 'inactive'
   categoryName?: string | null
   categoryHindiName?: string | null

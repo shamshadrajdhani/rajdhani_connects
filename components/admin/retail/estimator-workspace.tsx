@@ -106,11 +106,13 @@ export function EstimatorWorkspace({
   config,
   customers,
   initial,
+  reviseIssued = false,
 }: {
   products: RetailProduct[]
   config: EstimateConfig
   customers: CustomerLite[]
   initial?: EstimatorInitial | null
+  reviseIssued?: boolean
 }) {
   const router = useRouter()
   // Variants are listed as their own sellable items, so hide their plain parent.
@@ -268,6 +270,7 @@ export function EstimatorWorkspace({
   const payload = useMemo(
     () => ({
       id: projectId ?? undefined,
+      reviseIssued,
       title: title.trim() || (customerName ? `${customerName} का मकान` : 'मकान का हिसाब'),
       customerId: customerId ? Number(customerId) : null,
       customerName: customerName || null,
@@ -285,7 +288,7 @@ export function EstimatorWorkspace({
       },
       spaces,
     }),
-    [customerId, customerMobile, customerName, effectiveConfig, floorCount, houseLengthFt, houseWidthFt, projectId, siteLocation, spaces, title],
+    [customerId, customerMobile, customerName, effectiveConfig, floorCount, houseLengthFt, houseWidthFt, projectId, reviseIssued, siteLocation, spaces, title],
   )
 
   function save(status: 'draft' | 'quotation') {
@@ -306,7 +309,8 @@ export function EstimatorWorkspace({
         setProjectId(id)
         setProjectNumber(String(res.projectNumber ?? projectNumber))
         setNotice(status === 'quotation' ? `कोटेशन ${res.projectNumber} सेव हो गया` : `ड्राफ्ट ${res.projectNumber} सेव हो गया`)
-        if (!initial?.id) router.replace(`/admin/estimator/${id}`)
+        if (status === 'quotation') router.replace(`/admin/estimator/${id}/quotation`)
+        else if (!initial?.id || reviseIssued) router.replace(`/admin/estimator/${id}`)
         else router.refresh()
       })
       .catch(() => setError('हिसाब सेव नहीं हुआ। इंटरनेट जांचें और फिर कोशिश करें।'))
@@ -326,6 +330,8 @@ export function EstimatorWorkspace({
     void saveHouseProjectAction({ ...payload, status: 'quotation' })
       .then((saved) => {
         if (!saved.ok) return saved
+        // Intentional revision or new issue has its own identity; retries open the issued copy.
+        router.replace(`/admin/estimator/${saved.id}/quotation`)
         setProjectId(Number(saved.id))
         setProjectNumber(String(saved.projectNumber))
         return convertProjectAction({ id: saved.id, received: numOr(received, 0), paymentMethod: method, expectedTotalPaise: result.totals.totalCostPaise })
@@ -988,7 +994,7 @@ export function EstimatorWorkspace({
             {notice ? <p role="status" className="mt-3 rounded-2xl bg-lux-green-soft px-4 py-2.5 text-[14px] font-bold text-lux-green">{notice}</p> : null}
 
             <div className="mt-4 flex flex-wrap gap-2">
-              <button type="button" onClick={() => save('quotation')} disabled={saving !== null} className={primaryBtn + ' flex-1'}>
+              <button type="button" onClick={() => save('quotation')} disabled={saving !== null || converting} className={primaryBtn + ' flex-1'}>
                 {saving === 'quotation' ? <Loader2 className="size-5 animate-spin" aria-hidden="true" /> : <Save className="size-5" aria-hidden="true" />}
                 {saving === 'quotation' ? 'सेव हो रहा है…' : 'कोटेशन सेव करें'}
               </button>
@@ -1021,7 +1027,7 @@ export function EstimatorWorkspace({
                       </select>
                     </Field>
                   </div>
-                  <button type="button" onClick={convert} disabled={converting || result.totals.totalCostPaise <= 0} className={goldBtn + ' mt-3 w-full'}>
+                  <button type="button" onClick={convert} disabled={converting || saving !== null || result.totals.totalCostPaise <= 0} className={goldBtn + ' mt-3 w-full'}>
                     {converting ? <Loader2 className="size-5 animate-spin" aria-hidden="true" /> : <Save className="size-5" aria-hidden="true" />}
                     {converting ? 'बिल बन रहा है…' : 'कोटेशन से बिल बनाओ'}
                   </button>
@@ -1047,3 +1053,4 @@ export function EstimatorWorkspace({
     </div>
   )
 }
+

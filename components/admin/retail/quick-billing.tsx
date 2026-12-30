@@ -4,6 +4,7 @@ import { useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { Calculator, Minus, Plus, Search, Trash2, Loader2 } from 'lucide-react'
+import { createStaffInvoiceAction } from '@/app/admin/staff-counter/actions'
 import { createInvoiceAction } from '@/app/admin/(panel)/retail-actions'
 import { computeInvoiceTotals, formatINR } from '@/lib/retail/money'
 import { billingUnitsFor, computeLine } from '@/lib/retail/units'
@@ -13,15 +14,16 @@ import { speakHindi } from '@/lib/voice/use-speech'
 import { VoiceButton } from './voice-button'
 
 type Category = {id:number;name:string;hindiName:string|null;imageUrl:string|null}
-type Line = {key:string;product:RetailProduct;quantity:string;unit:PricingUnit}
+type BillingLot = {id:number;productId:number;variantId:number|null;batchCode:string;shade:string|null;calibre:string|null;remainingQty:number;unit:PricingUnit}
+type Line = {key:string;product:RetailProduct;quantity:string;unit:PricingUnit;lotId?:number|null}
 const productKey=(p:RetailProduct)=>p.id+':'+(p.variantId??0)
 const title=(p:RetailProduct)=>p.name
 const lineKey=(p:RetailProduct,u:PricingUnit)=>productKey(p)+':'+u
 const makeLine=(p:RetailProduct,quantity:number,unit:PricingUnit):Line=>({key:lineKey(p,unit),product:p,quantity:String(quantity),unit})
 const qtyText=(n:number)=>String(Math.round(n*1000)/1000)
 
-export function QuickBilling({products,categories,defaultTaxRatePct,initialProductId,initialVariantId=null,initialQuantity=1,initialUnit=null}:{
-  products:RetailProduct[];categories:Category[];defaultTaxRatePct:number|null;initialProductId:number|null;initialVariantId?:number|null;initialQuantity?:number;initialUnit?:PricingUnit|null
+export function QuickBilling({products,categories,defaultTaxRatePct,initialProductId,initialVariantId=null,initialQuantity=1,initialUnit=null,staffMode=false,lots=[]}:{
+  products:RetailProduct[];categories:Category[];defaultTaxRatePct:number|null;initialProductId:number|null;initialVariantId?:number|null;initialQuantity?:number;initialUnit?:PricingUnit|null;staffMode?:boolean;lots?:BillingLot[]
 }){
   const router=useRouter()
   const initial=products.filter(p=>p.id===initialProductId&&(initialVariantId===null||(p.variantId??0)===initialVariantId))
@@ -116,15 +118,15 @@ export function QuickBilling({products,categories,defaultTaxRatePct,initialProdu
     posting.current=true;setSaving(true);setError('')
     key.current ||= crypto.randomUUID()
     try{
-      const result=await createInvoiceAction({
+      const result=await (staffMode?createStaffInvoiceAction:createInvoiceAction)({
         idempotencyKey:key.current,customerId:null,customerName:null,customerMobile:null,
-        items:lines.map(l=>({productId:l.product.id,variantId:l.product.variantId??null,quantity:Number(l.quantity),unit:l.unit})),
+        items:lines.map(l=>({productId:l.product.id,variantId:l.product.variantId??null,quantity:Number(l.quantity),unit:l.unit,lotId:l.lotId??null})),
         discount:null,received:totals.totalPaise/100,paymentMethod:method,notes:null,expectedTotalPaise:totals.totalPaise,source:'direct',sourceProjectId:null
       })
       if(!result.ok){setError(result.error);setUncertain(false);key.current='';speakHindi(result.error);return}
       setUncertain(true)
       speakHindi('बिल बन गया '+String(result.invoiceNumber))
-      router.push('/admin/bills/'+String(result.id))
+      router.push((staffMode?'/admin/staff-counter/receipt/':'/admin/bills/')+String(result.id))
     }catch{
       setUncertain(true);setError('इंटरनेट की समस्या। इसी बिल को फिर दबाएं — दो बार बिल नहीं बनेगा।')
     }finally{posting.current=false;setSaving(false)}
@@ -159,7 +161,7 @@ export function QuickBilling({products,categories,defaultTaxRatePct,initialProdu
         <button disabled={locked} aria-label="मात्रा बढ़ाएं" className="flex size-11 items-center justify-center rounded-xl bg-lux-canvas" onClick={()=>change(l.key,qtyText((Number(l.quantity)||0)+1))}><Plus className="size-5"/></button>
         <select disabled={locked} aria-label="इकाई" value={l.unit} onChange={e=>change(l.key,l.quantity,e.target.value as PricingUnit)} className="min-h-11 min-w-0 flex-1 rounded-xl border border-lux-line bg-lux-card px-2 font-semibold">{Array.from(new Set([...billingUnitsFor(l.product),l.unit])).map(u=><option key={u} value={u}>{UNIT_LABELS[u].hi}</option>)}</select>
         <button disabled={locked} aria-label={title(l.product)+' हटाएं'} className="flex size-11 shrink-0 items-center justify-center rounded-xl text-lux-rose" onClick={()=>setLines(prev=>prev.filter(i=>i.key!==l.key))}><Trash2 className="size-5"/></button>
-      </div>{l.error&&<p className="mt-2 text-sm font-bold text-lux-rose">{l.error}</p>}
+      </div>{lots.some(b=>Number(b.productId)===l.product.id&&Number(b.variantId??0)===Number(l.product.variantId??0))&&<select aria-label="बैच या स्लैब" disabled={locked} value={l.lotId??''} onChange={e=>setLines(prev=>prev.map(row=>row.key===l.key?{...row,lotId:e.target.value?Number(e.target.value):null}:row))} className="mt-2 min-h-11 w-full rounded-xl border border-lux-line bg-lux-card px-2 text-sm font-bold"><option value="">बैच / स्लैब अपने आप चुनें</option>{lots.filter(b=>Number(b.productId)===l.product.id&&Number(b.variantId??0)===Number(l.product.variantId??0)).map(b=><option key={b.id} value={b.id}>{[b.batchCode,b.shade,b.calibre].filter(Boolean).join(' · ')} — {b.remainingQty} {UNIT_LABELS[b.unit].hi}</option>)}</select>}{l.error&&<p className="mt-2 text-sm font-bold text-lux-rose">{l.error}</p>}
     </article>)}</section>}
     {!locked&&<section className="space-y-3">
       <label className="flex min-h-14 items-center gap-2 rounded-full border border-lux-line bg-lux-card px-4"><Search className="size-5 text-lux-muted"/><input value={search} onChange={e=>{setSearch(e.target.value);setLimit(8)}} placeholder="नाम या कोड खोजें" aria-label="सामान खोजें" className="w-full bg-transparent text-base outline-none"/></label>
@@ -177,6 +179,6 @@ export function QuickBilling({products,categories,defaultTaxRatePct,initialProdu
       </div>
       <button disabled={saving||!canPost} onClick={post} className="flex min-h-14 w-full items-center justify-center gap-2 rounded-2xl bg-lux-ink px-3 text-lg font-extrabold text-white disabled:opacity-50">{saving?<Loader2 className="size-5 animate-spin"/>:null}{saving?'बिल बन रहा है…':uncertain?'इसी बिल को फिर भेजें':PAYMENT_METHOD_LABELS[method]+' मिला · '+formatINR(totals.totalPaise/100)+' · बिल बनाएं'}</button>
     </section>}
-    <Link href="/admin/billing?detail=1" className="text-center text-sm text-lux-muted underline">ग्राहक का उधार / विस्तृत बिल</Link>
+    {!staffMode&&<Link href="/admin/billing?detail=1" className="text-center text-sm text-lux-muted underline">ग्राहक का उधार / विस्तृत बिल</Link>}
   </div>
 }

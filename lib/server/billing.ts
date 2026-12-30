@@ -2,6 +2,8 @@ import { z } from 'zod'
 import { computeInvoiceTotals, fromPaise, roundQuantity, toPaise } from '@/lib/retail/money'
 import { computeLine } from '@/lib/retail/units'
 import { isPaymentMethod, isPricingUnit, PAYMENT_METHOD_LABELS, UNIT_LABELS, type PackSpec, type PaymentMethod, type PricingUnit } from '@/lib/retail/types'
+import { consumeLotForSale, LotStockError, recordReturnedLoss } from './retail-lots'
+import { lockQuotationForInvoice, markQuotationConverted } from './quotation-revisions'
 import { writeAudit } from './audit'
 import { execute, isDuplicateKeyError, query, queryOne, withTransaction, type Conn } from './db'
 import { getRetailSettings, istToday } from './retail-settings'
@@ -26,6 +28,7 @@ export const invoiceInputSchema = z.object({
       variantId: z.preprocess((v) => (v === '' || v == null || v === 0 || v === '0' ? null : Number(v)), z.number().int().positive().nullable()),
       quantity: z.coerce.number().positive('मात्रा 0 से ज़्यादा हो').max(10_000_000),
       unit: unitSchema,
+      lotId:z.number().int().positive().nullish(),
     }),
   ).min(1, 'बिल में कम से कम एक सामान हो').max(120, 'बहुत ज़्यादा सामान एक बिल में'),
   discount: z.preprocess((v) => (v == null || v === '' ? null : v), z.object({ type: z.enum(['amount', 'percent']), value: z.coerce.number().min(0).max(100_000_000) }).nullable()),
@@ -58,6 +61,7 @@ interface LoadedItem {
   taxRatePct: number
   lineAmountPaise: number
   stockQtyOnHand: number
+  lotId?:number|null
 }
 
 function sizeLabelOf(widthMm: number | null | undefined, heightMm: number | null | undefined, thicknessMm?: number | null) {
@@ -139,6 +143,7 @@ async function loadItemForBilling(conn: Conn, item: z.infer<typeof invoiceInputS
       taxRatePct,
       lineAmountPaise: computed.amountPaise,
       stockQtyOnHand,
+      lotId:item.lotId??null,
     },
   }
 }
@@ -161,8 +166,17 @@ export async function createInvoice(admin: Admin, rawInput: unknown): Promise<Bi
 
   try {
     return await retryDeadlock(() => withTransaction(async (conn) => {
+      const quote = input.source === 'quotation' ? await lockQuotationForInvoice(input, conn) : null
+      if (quote && !quote.ok) return quote
+      if (quote?.ok && quote.existing) return {ok:true as const,...quote.existing,duplicate:true}
       const existing = await queryOne<{ id: number; invoice_number: string; total_amount: string | number }>('SELECT id, invoice_number, total_amount FROM invoices WHERE idempotency_key = ? LIMIT 1', [input.idempotencyKey], conn)
-      if (existing) return { ok: true as const, id: Number(existing.id), invoiceNumber: existing.invoice_number, duplicate: true, totalPaise: toPaise(existing.total_amount) }
+      if (existing) {
+        if(quote?.ok){
+          if(!await queryOne("SELECT id FROM invoices WHERE id=? AND source='quotation' AND source_project_id=? AND status='final'",[existing.id,input.sourceProjectId],conn))return {ok:false as const,error:'पुराना बिल मेल नहीं खाता'}
+          await markQuotationConverted(admin,input.sourceProjectId!,Number(existing.id),existing.invoice_number,conn)
+        }
+        return { ok: true as const, id: Number(existing.id), invoiceNumber: existing.invoice_number, duplicate: true, totalPaise: toPaise(existing.total_amount) }
+      }
 
       if (input.customerId) {
         const customer = await queryOne<{ name: string; mobile: string | null }>('SELECT name, mobile FROM customers WHERE id = ?', [input.customerId], conn)
@@ -227,7 +241,7 @@ export async function createInvoice(admin: Admin, rawInput: unknown): Promise<Bi
       await execute('UPDATE invoices SET invoice_number = ? WHERE id = ?', [invoiceNumber, invoiceId], conn)
 
       for (const line of loaded) {
-        await execute(
+        const lineInsert=await execute(
           `INSERT INTO invoice_items (invoice_id, product_id, variant_id, product_name, brand, category_name, size_label, quantity, unit, pricing_qty, pricing_unit, rate, cost_rate, pieces, coverage_sqft, tax_rate, line_amount, stock_qty, stock_unit)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
@@ -256,6 +270,7 @@ export async function createInvoice(admin: Admin, rawInput: unknown): Promise<Bi
 
         // Conditional update: the row only changes when enough stock is still there, so two
         // bills at the same moment can never take stock below zero.
+        const lotLabel=await consumeLotForSale(conn,admin,line.productId,line.variantId,line.pricingQty,Number(lineInsert.insertId),line.lotId)
         const stockUpdate = line.variantId
           ? await execute('UPDATE product_variants SET stock_qty = stock_qty - ? WHERE id = ? AND stock_qty >= ?', [line.pricingQty, line.variantId, line.pricingQty], conn)
           : await execute('UPDATE products SET stock_qty = stock_qty - ? WHERE id = ? AND stock_qty >= ?', [line.pricingQty, line.productId, line.pricingQty], conn)
@@ -263,7 +278,7 @@ export async function createInvoice(admin: Admin, rawInput: unknown): Promise<Bi
 
         await execute(
           "INSERT INTO inventory_movements (product_id, variant_id, movement_type, quantity, unit, reference_type, reference_id, note, created_by_admin_id) VALUES (?, ?, 'sale_out', ?, ?, 'invoice', ?, ?, ?)",
-          [line.productId, line.variantId, line.pricingQty, line.pricingUnit, invoiceId, `बिक्री — ${invoiceNumber}`, admin.adminId],
+          [line.productId, line.variantId, line.pricingQty, line.pricingUnit, invoiceId, (`बिक्री — ${invoiceNumber}`+(lotLabel?' · '+lotLabel:'')).slice(0,255), admin.adminId],
           conn,
         )
       }
@@ -282,6 +297,7 @@ export async function createInvoice(admin: Admin, rawInput: unknown): Promise<Bi
         conn,
       )
       await execute('DELETE FROM bill_drafts WHERE draft_key = ?', [input.idempotencyKey], conn)
+      if(quote?.ok)await markQuotationConverted(admin,input.sourceProjectId!,invoiceId,invoiceNumber,conn)
       return { ok: true as const, id: invoiceId, invoiceNumber, duplicate: false, totalPaise: totals.totalPaise }
     }))
   } catch (error) {
@@ -290,6 +306,7 @@ export async function createInvoice(admin: Admin, rawInput: unknown): Promise<Bi
       const existing = await queryOne<{ id: number; invoice_number: string; total_amount: string | number }>('SELECT id, invoice_number, total_amount FROM invoices WHERE idempotency_key = ? LIMIT 1', [input.idempotencyKey])
       if (existing) return { ok: true, id: Number(existing.id), invoiceNumber: existing.invoice_number, duplicate: true, totalPaise: toPaise(existing.total_amount) }
     }
+    if(error instanceof LotStockError)return {ok:false,error:error.message}
     if (error instanceof StockRaceError) return { ok: false, error: `स्टॉक एक साथ बिक गया — ${error.productName} का स्टॉक जांचें` }
     console.error('createInvoice failed', error)
     return { ok: false, error: 'बिल नहीं बन सका — फिर कोशिश करें' }
@@ -375,7 +392,7 @@ export async function cancelInvoice(admin: Admin, invoiceId: number, reason: str
 export const returnInputSchema = z.object({
   invoiceId: z.coerce.number().int().positive(),
   idempotencyKey: z.string().trim().min(8).max(80),
-  items: z.array(z.object({ itemId: z.coerce.number().int().positive(), quantity: z.coerce.number().positive('मात्रा 0 से ज़्यादा हो') })).min(1, 'वापस आया सामान चुनें').max(120),
+  items: z.array(z.object({ itemId: z.coerce.number().int().positive(), quantity: z.coerce.number().positive('मात्रा 0 से ज़्यादा हो'), damaged:z.boolean().default(false) })).min(1, 'वापस आया सामान चुनें').max(120),
   reason: z.string().trim().min(2, 'वापसी की वजह चुनें').max(255),
   refundMethod: z.string().optional(),
 })
@@ -451,6 +468,7 @@ export async function returnInvoiceItems(admin: Admin, rawInput: unknown): Promi
       for (const { item, qty, amount } of lines) {
         await execute('INSERT INTO invoice_return_items (return_id, invoice_item_id, pricing_qty, amount) VALUES (?, ?, ?, ?)', [returnId, Number(item.id), qty, fromPaise(amount)], conn)
         if (!item.product_id) continue
+        if(input.items.find(x=>x.itemId===Number(item.id))?.damaged){await recordReturnedLoss(conn,admin,{productId:Number(item.product_id),variantId:item.variant_id==null?null:Number(item.variant_id),itemId:Number(item.id),returnId,quantity:qty,unit:String(item.stock_unit),costRate:Number(item.cost_rate)||0,note:input.reason});continue}
         if (item.variant_id) await execute('UPDATE product_variants SET stock_qty = stock_qty + ? WHERE id = ?', [qty, item.variant_id], conn)
         else await execute('UPDATE products SET stock_qty = stock_qty + ? WHERE id = ?', [qty, item.product_id], conn)
         await execute(

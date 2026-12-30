@@ -219,3 +219,41 @@ export async function getAccountsReport(): Promise<AccountsReport> {
     recentPayments,
   }
 }
+
+export async function getBusinessReport(period: ReportPeriod, sales?: SalesReport) {
+  const range=istPeriodRange(period)
+  const [salesReport, purchases, payments, expenses, damaged, suppliers, cash, inventory, expenseGroups, supplierGroups, stockLoss] = await Promise.all([
+    sales ?? getSalesReport(period),
+    queryOne<{total:number;count:number}>('SELECT COALESCE(SUM(total_amount),0) total, COUNT(*) count FROM retail_purchases WHERE received_on BETWEEN ? AND ?',[range.startDate,range.endDate]),
+    queryOne<{total:number}>('SELECT COALESCE(SUM(amount),0) total FROM retail_supplier_payments WHERE paid_on BETWEEN ? AND ?',[range.startDate,range.endDate]),
+    queryOne<{total:number}>('SELECT COALESCE(SUM(amount),0) total FROM retail_expenses WHERE spent_on BETWEEN ? AND ?',[range.startDate,range.endDate]),
+    queryOne<{total:number}>('SELECT COALESCE(SUM(i.damaged_qty*i.rate),0) total FROM retail_purchase_items i JOIN retail_purchases p ON p.id=i.purchase_id WHERE p.received_on BETWEEN ? AND ?',[range.startDate,range.endDate]),
+    queryOne<{total:number}>('SELECT (SELECT COALESCE(SUM(total_amount),0) FROM retail_purchases)-(SELECT COALESCE(SUM(amount),0) FROM retail_supplier_payments) total'),
+    queryOne<{received:number;paid:number;expenses:number}>(`SELECT
+      (SELECT COALESCE(SUM(amount),0) FROM invoice_payments WHERE paid_on BETWEEN ? AND ? AND method='cash') received,
+      (SELECT COALESCE(SUM(amount),0) FROM retail_supplier_payments WHERE paid_on BETWEEN ? AND ? AND method='cash') paid,
+      (SELECT COALESCE(SUM(amount),0) FROM retail_expenses WHERE spent_on BETWEEN ? AND ? AND method='cash') expenses`,[range.startDate,range.endDate,range.startDate,range.endDate,range.startDate,range.endDate]),
+    queryOne<{total:number;uncosted:number}>(`SELECT COALESCE(SUM(qty*cost),0) total,
+      SUM(CASE WHEN qty>0 AND (cost IS NULL OR cost<=0) THEN 1 ELSE 0 END) uncosted FROM (
+      SELECT p.stock_qty qty,p.purchase_price cost FROM products p WHERE p.status='active'
+       AND NOT EXISTS(SELECT 1 FROM product_variants v WHERE v.product_id=p.id AND v.status='active')
+      UNION ALL SELECT v.stock_qty,v.purchase_price FROM product_variants v JOIN products p ON p.id=v.product_id WHERE v.status='active' AND p.status='active'
+      ) inventory_value`),
+    query<{category:string;amount:number}>('SELECT category,SUM(amount) amount FROM retail_expenses WHERE spent_on BETWEEN ? AND ? GROUP BY category ORDER BY amount DESC',[range.startDate,range.endDate]),
+    query<{method:string;amount:number}>('SELECT method,SUM(amount) amount FROM retail_supplier_payments WHERE paid_on BETWEEN ? AND ? GROUP BY method ORDER BY amount DESC',[range.startDate,range.endDate]),
+    queryOne<{total:number;uncosted:number}>('SELECT COALESCE(SUM(loss_amount),0) total, SUM(CASE WHEN quantity>0 AND cost_rate<=0 THEN 1 ELSE 0 END) uncosted FROM retail_inventory_losses WHERE created_at>=? AND created_at<?',[range.start,range.end]),
+  ])
+  const expensePaise=toPaise(expenses?.total??0), supplierPaidPaise=toPaise(payments?.total??0)
+  return {
+    purchaseCount:Number(purchases?.count??0), purchasePaise:toPaise(purchases?.total??0), supplierPaidPaise,
+    expensePaise, supplierOutstandingPaise:toPaise(suppliers?.total??0), damagedPurchasePaise:toPaise(damaged?.total??0), stockLossPaise:toPaise(stockLoss?.total??0),
+    netCashMovementPaise:toPaise(cash?.received??0)-toPaise(cash?.paid??0)-toPaise(cash?.expenses??0),
+    netMoneyMovementPaise:salesReport.receivedPaise-supplierPaidPaise-expensePaise,
+    estimatedOperatingProfitPaise:salesReport.estimatedProfitPaise===null||Number(stockLoss?.uncosted??0)>0?null:salesReport.estimatedProfitPaise-expensePaise-toPaise(damaged?.total??0)-toPaise(stockLoss?.total??0),
+    inventoryValuePaise:Number(inventory?.uncosted??0)>0?null:toPaise(inventory?.total??0),
+    uncostedInventory:Number(inventory?.uncosted??0),
+    expenseGroups:expenseGroups.map(g=>({category:g.category,amountPaise:toPaise(g.amount)})),
+    supplierGroups:supplierGroups.map(g=>({method:g.method,amountPaise:toPaise(g.amount)})),
+  }
+}
+
