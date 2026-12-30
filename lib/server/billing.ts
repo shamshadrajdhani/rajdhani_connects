@@ -435,9 +435,14 @@ export async function returnInvoiceItems(admin: Admin, rawInput: unknown): Promi
       const balance = toPaise(invoice.balance_amount as string)
       const credit = Math.min(balance, total)
       const refund = total - credit
+      // Credit unused advance back to the customer's account first; only real tender is paid out.
+      const advanced = await queryOne<{ amount: string | number }>("SELECT COALESCE(SUM(amount),0) AS amount FROM invoice_payments WHERE invoice_id = ? AND method = 'advance'", [input.invoiceId], conn)
+      const advanceRefund = Math.min(refund, Math.max(0, toPaise(advanced?.amount ?? 0)))
+      const cashRefund = refund - advanceRefund
+      const refundMethod = advanceRefund > 0 ? (cashRefund > 0 ? 'mixed' : 'advance') : method
       const inserted = await execute(
         'INSERT INTO invoice_returns (credit_note_number, invoice_id, total_amount, credit_amount, refund_amount, refund_method, reason, idempotency_key, created_by_admin_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        [`TMP-${input.idempotencyKey}`.slice(0, 40), input.invoiceId, fromPaise(total), fromPaise(credit), fromPaise(refund), refund > 0 ? method : null, input.reason, input.idempotencyKey, admin.adminId],
+        [`TMP-${input.idempotencyKey}`.slice(0, 40), input.invoiceId, fromPaise(total), fromPaise(credit), fromPaise(refund), refund > 0 ? refundMethod : null, input.reason, input.idempotencyKey, admin.adminId],
         conn,
       )
       const returnId = Number(inserted.insertId)
@@ -454,10 +459,13 @@ export async function returnInvoiceItems(admin: Admin, rawInput: unknown): Promi
           conn,
         )
       }
-      if (refund > 0) {
+      if (advanceRefund > 0) {
+        await execute('INSERT INTO invoice_payments (invoice_id, customer_id, amount, method, note, paid_on, created_by_admin_id) VALUES (?, ?, ?, ?, ?, ?, ?)', [input.invoiceId, invoice.customer_id ?? null, -fromPaise(advanceRefund), 'advance', `अग्रिम वापस — ${creditNoteNumber}`, istToday(), admin.adminId], conn)
+      }
+      if (cashRefund > 0) {
         await execute(
           'INSERT INTO invoice_payments (invoice_id, customer_id, amount, method, note, paid_on, created_by_admin_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
-          [input.invoiceId, invoice.customer_id ?? null, -fromPaise(refund), method, `सामान वापसी — ${creditNoteNumber}`, istToday(), admin.adminId],
+          [input.invoiceId, invoice.customer_id ?? null, -fromPaise(cashRefund), method, `सामान वापसी — ${creditNoteNumber}`, istToday(), admin.adminId],
           conn,
         )
       }
@@ -707,4 +715,4 @@ export async function getInvoice(id: number): Promise<InvoiceDetail | null> {
   }
 }
 
-export const paymentMethodLabel = (method: string | null | undefined) => (isPaymentMethod(method) ? PAYMENT_METHOD_LABELS[method] : method ?? '')
+export const paymentMethodLabel = (method: string | null | undefined) => (method === 'advance' ? 'अग्रिम से' : isPaymentMethod(method) ? PAYMENT_METHOD_LABELS[method] : method ?? '')

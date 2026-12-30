@@ -38,7 +38,7 @@ async function sumReturns(startUtc: string, endUtc: string) {
 }
 
 async function sumReceived(startDate: string, endDate: string) {
-  const row = await queryOne<{ total: number | string | null }>('SELECT COALESCE(SUM(amount), 0) AS total FROM invoice_payments WHERE paid_on >= ? AND paid_on <= ?', [startDate, endDate])
+  const row = await queryOne<{ total: number | string | null }>("SELECT COALESCE(SUM(amount), 0) AS total FROM invoice_payments WHERE method <> 'advance' AND paid_on >= ? AND paid_on <= ?", [startDate, endDate])
   return toPaise(row?.total ?? 0)
 }
 
@@ -153,7 +153,7 @@ export async function getSalesReport(period: ReportPeriod): Promise<SalesReport>
       [range.start, range.end, range.start, range.end],
     ),
     query<Record<string, unknown>>(
-      "SELECT method, SUM(amount) AS amount FROM invoice_payments WHERE paid_on >= ? AND paid_on <= ? GROUP BY method ORDER BY amount DESC",
+      "SELECT method, SUM(amount) AS amount FROM invoice_payments WHERE method <> 'advance' AND paid_on >= ? AND paid_on <= ? GROUP BY method ORDER BY amount DESC",
       [range.startDate, range.endDate],
     ),
     sumReceived(range.startDate, range.endDate),

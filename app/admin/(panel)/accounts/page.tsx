@@ -77,7 +77,7 @@ export default async function AccountsPage() {
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[14.5px] font-bold text-lux-ink">{p.customerName || 'ग्राहक'}</span>
                     <span className="block truncate text-[12px] text-lux-muted">
-                      {isPaymentMethod(p.method) ? PAYMENT_METHOD_LABELS[p.method] : p.method} · {formatIstDate(p.paidOn)}
+                      {p.method === 'advance' ? 'अग्रिम समायोजन' : p.paymentKind === 'advance_deposit' ? `अग्रिम जमा · ${isPaymentMethod(p.method) ? PAYMENT_METHOD_LABELS[p.method] : p.method}` : isPaymentMethod(p.method) ? PAYMENT_METHOD_LABELS[p.method] : p.method} · {formatIstDate(p.paidOn)}
                       {p.invoiceNumber ? ` · ${p.invoiceNumber}` : ''}
                     </span>
                   </span>

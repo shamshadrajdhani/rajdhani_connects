@@ -8,7 +8,7 @@ import { formatIstDate } from '@/lib/retail/dates'
 import { formatINR } from '@/lib/retail/money'
 import { PAYMENT_METHOD_LABELS, isPaymentMethod } from '@/lib/retail/types'
 import { listInvoices } from '@/lib/server/billing'
-import { getCustomer, listPayments } from '@/lib/server/customers'
+import { getCustomer, getCustomerAdvanceBalance, listPayments } from '@/lib/server/customers'
 
 export default async function CustomerDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
@@ -16,7 +16,7 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
   if (!Number.isInteger(customerId) || customerId <= 0) notFound()
   const customer = await getCustomer(customerId)
   if (!customer) notFound()
-  const [invoices, payments] = await Promise.all([listInvoices({ customerId, limit: 100 }), listPayments({ customerId, limit: 40 })])
+  const [invoices, payments, advancePaise] = await Promise.all([listInvoices({ customerId, limit: 100 }), listPayments({ customerId, limit: 40 }), getCustomerAdvanceBalance(customerId)])
   const unpaid = invoices.filter((i) => i.status === 'final' && i.balanceAmount > 0).map((i) => ({ id: i.id, invoiceNumber: i.invoiceNumber, balanceAmount: i.balanceAmount }))
 
   return (
@@ -52,7 +52,7 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
         <div className="flex min-w-0 flex-col gap-5">
           <div id="payment" className="scroll-mt-24">
           <SectionCard title="पैसे मिले" subtitle="ग्राहक से पैसे मिले हों तो यहाँ दर्ज करें">
-            <PaymentForm customerId={customer.id} invoices={unpaid} />
+            <PaymentForm customerId={customer.id} invoices={unpaid} advancePaise={advancePaise} />
           </SectionCard>
           </div>
 
@@ -95,7 +95,7 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
                 {payments.map((p) => (
                   <li key={p.id} className="flex items-center gap-3 py-2.5">
                     <span className="min-w-0 flex-1">
-                      <span className="block text-[14px] font-bold text-lux-ink">{isPaymentMethod(p.method) ? PAYMENT_METHOD_LABELS[p.method] : p.method}{p.invoiceNumber ? ` · ${p.invoiceNumber}` : ''}</span>
+                      <span className="block text-[14px] font-bold text-lux-ink">{p.method === 'advance' ? 'अग्रिम समायोजन' : p.paymentKind === 'advance_deposit' ? `अग्रिम जमा · ${isPaymentMethod(p.method) ? PAYMENT_METHOD_LABELS[p.method] : p.method}` : isPaymentMethod(p.method) ? PAYMENT_METHOD_LABELS[p.method] : p.method}{p.invoiceNumber ? ` · ${p.invoiceNumber}` : ''}</span>
                       <span className="block truncate text-[12px] text-lux-muted">{formatIstDate(p.paidOn)}{p.note ? ` · ${p.note}` : ''}</span>
                     </span>
                     <span className={p.amount < 0 ? 'text-[15px] font-extrabold tabular-nums text-lux-rose' : 'text-[15px] font-extrabold tabular-nums text-lux-green'}>{formatINR(p.amount)}</span>

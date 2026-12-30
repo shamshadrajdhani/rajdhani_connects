@@ -172,3 +172,34 @@ test('reports: sales are net of returns and profit needs every purchase price', 
   assert.equal(r.salesPaise, Math.round((Number(gross.t) - Number(back.t)) * 100))
   assert.equal(r.estimatedProfitPaise, null)
 })
+
+
+test('advance deposit, idempotent allocation, return and cancellation never double-count cash', async () => {
+  const { createInvoice, getInvoice, returnInvoiceItems, cancelInvoice } = await import('@/lib/server/billing')
+  const { recordPayment, saveCustomer, getCustomerAdvanceBalance } = await import('@/lib/server/customers')
+  const c = await saveCustomer(admin, null, { name: 'Advance Customer', mobile: null, address: null, notes: null, photoUrl: null })
+  assert.ok(c.ok)
+  const p = await product('Advance Tile', 100, 'box', 10)
+  const base = { customerId: c.id, invoiceId: null, amount: 500, method: 'cash', note: null, paidOn: null }
+  const deposit = { ...base, kind: 'deposit' as const, idempotencyKey: key() }
+  const first = await Promise.all([recordPayment(admin, deposit), recordPayment(admin, deposit)])
+  assert.ok(first.every(x => x.ok))
+  assert.equal(await getCustomerAdvanceBalance(c.id), 50000)
+  const r = await createInvoice(admin, { idempotencyKey: key(), customerId: c.id, items: [{ productId: p, variantId: null, quantity: 5, unit: 'box' }], received: 0 })
+  assert.ok(r.ok)
+  const alloc = { ...base, invoiceId: r.id, amount: 400, kind: 'apply' as const, idempotencyKey: key() }
+  assert.ok((await recordPayment(admin, alloc)).ok)
+  assert.ok((await recordPayment(admin, alloc)).ok)
+  assert.equal(await getCustomerAdvanceBalance(c.id), 10000)
+  assert.equal((await getInvoice(r.id))!.balanceAmount, 100)
+  assert.equal((await recordPayment(admin, { ...alloc, amount: 110, idempotencyKey: key() })).ok, false)
+  const inv = await getInvoice(r.id)
+  const ret = await returnInvoiceItems(admin, { invoiceId: r.id, idempotencyKey: key(), items: [{ itemId: inv!.items[0].id, quantity: 2 }], reason: 'Test return', refundMethod: 'cash' })
+  assert.ok(ret.ok, JSON.stringify(ret))
+  assert.equal(await getCustomerAdvanceBalance(c.id), 20000)
+  assert.ok((await cancelInvoice(admin, r.id, 'Test cancel')).ok)
+  assert.equal(await getCustomerAdvanceBalance(c.id), 50000)
+  const actual = await one("SELECT COALESCE(SUM(amount),0) t FROM invoice_payments WHERE customer_id=? AND method <> 'advance'", [c.id])
+  assert.equal(Number(actual.t), 500)
+  assert.equal(await stockOf(p), 10)
+})
