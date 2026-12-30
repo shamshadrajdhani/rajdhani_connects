@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/server/auth'
 import Link from 'next/link'
 import { ArrowRight, House, ScrollText } from 'lucide-react'
 import { EstimatorWorkspace } from '@/components/admin/retail/estimator-workspace'
@@ -13,6 +14,7 @@ export const metadata = { title: 'मकान का हिसाब — Rajdha
 const STATUS_LABEL: Record<string, string> = { draft: 'ड्राफ्ट', quotation: 'कोटेशन', converted: 'बिल बन गया', archived: 'बंद' }
 
 export default async function EstimatorPage() {
+  await requireAdmin()
   const [products, settings, customers, projects] = await Promise.all([listSellableProducts(), getRetailSettings(), listCustomers(), listHouseProjects(12)])
   return (
     <div className="flex flex-col gap-5">
@@ -34,7 +36,7 @@ export default async function EstimatorPage() {
                   <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-lux-gold-soft text-lux-gold"><House className="size-5" aria-hidden="true" /></span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[16px] font-extrabold text-lux-ink">{p.title}</span>
-                    <span className="block text-[12.5px] text-lux-muted">{p.projectNumber}{p.customerName ? ` · ${p.customerName}` : ''} · {p.spaceCount} जगह · {formatIstDate(p.createdAt)} · {STATUS_LABEL[p.status] ?? p.status}</span>
+                    <span className="block text-[12.5px] text-lux-muted">{p.projectNumber}{p.customerName ? ` · ${p.customerName}` : ''} · {p.spaceCount} जगह · {formatIstDate(p.createdAt)} · {STATUS_LABEL[p.status] ?? p.status} · संशोधन {p.revisionNo}{p.latestId !== p.id ? ' · पुराना' : ''}</span>
                   </span>
                   <span className="shrink-0 text-right">
                     <span className="block text-[15px] font-extrabold tabular-nums text-lux-ink">{formatINR(p.totalAmount)}</span>
@@ -49,3 +51,4 @@ export default async function EstimatorPage() {
     </div>
   )
 }
+

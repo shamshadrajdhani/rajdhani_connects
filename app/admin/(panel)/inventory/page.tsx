@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/server/auth'
 import Link from 'next/link'
 import { ChevronDown, PackageCheck, PackagePlus, PackageX, TriangleAlert } from 'lucide-react'
 import { StockForm } from '@/components/admin/retail/stock-form'
@@ -49,6 +50,7 @@ function StockRow({ row }: { row: InventoryRow }) {
 }
 
 export default async function InventoryPage({ searchParams }: { searchParams: Promise<{ filter?: string; category?: string }> }) {
+  await requireAdmin()
   const { filter, category } = await searchParams
   const activeFilter = filter === 'low' || filter === 'out' ? filter : 'all'
   const [inventory, movements] = await Promise.all([listInventory(), listStockMovements(undefined, 40)])
@@ -75,6 +77,7 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
 
   return (
     <div className="flex flex-col gap-5">
+      <Link href="/admin/inventory/lots" className="rounded-2xl border border-lux-line bg-lux-card p-4 font-extrabold text-lux-ink">बैच, शेड, मार्बल स्लैब और टूटा माल →</Link>
       <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-[13px] font-bold uppercase tracking-[0.14em] text-lux-gold">स्टॉक · Inventory</p>

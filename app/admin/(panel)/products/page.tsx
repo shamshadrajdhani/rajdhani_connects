@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/server/auth'
 import Link from 'next/link'
 import { ChevronRight, Package, Plus, Settings2 } from 'lucide-react'
 import { listCategories } from '@/lib/server/retail-products'
@@ -5,6 +6,7 @@ import { listCategories } from '@/lib/server/retail-products'
 export const metadata = { title: 'सामान — Rajdhani Admin' }
 
 export default async function ProductsHomePage() {
+  await requireAdmin()
   const categories = await listCategories()
   const active = categories.filter((c) => c.status === 'active')
 

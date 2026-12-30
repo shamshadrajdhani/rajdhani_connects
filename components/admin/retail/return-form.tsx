@@ -19,6 +19,7 @@ export function ReturnForm({ invoiceId, items }: { invoiceId: number; items: Ret
   const router = useRouter()
   const [open, setOpen] = useState(false)
   const [quantities, setQuantities] = useState<Record<number, string>>({})
+  const [damaged, setDamaged] = useState<Record<number, boolean>>({})
   const [active, setActive] = useState<number | null>(null)
   const [reason, setReason] = useState(REASONS[0])
   const [method, setMethod] = useState<PaymentMethod>('cash')
@@ -30,13 +31,14 @@ export function ReturnForm({ invoiceId, items }: { invoiceId: number; items: Ret
 
   const chosen = items.map((item) => ({ ...item, quantity: Number(quantities[item.id]) || 0 })).filter((item) => item.quantity > 0)
   const tooMany = chosen.some((item) => item.quantity > item.left)
+  const damageNotMarked = reason === REASONS[1] && !chosen.some((i) => damaged[i.id])
   const change = (item: ReturnableItem, value: number) => setQuantities((prev) => ({ ...prev, [item.id]: String(Math.max(0, Math.min(item.left, Math.round(value * 1000) / 1000))) }))
 
   function submit() {
     setError(null)
     start(async () => {
       try {
-        const result = await returnInvoiceItemsAction({ invoiceId, idempotencyKey: key.current, items: chosen.map((i) => ({ itemId: i.id, quantity: i.quantity })), reason, refundMethod: method })
+        const result = await returnInvoiceItemsAction({ invoiceId, idempotencyKey: key.current, items: chosen.map((i) => ({ itemId: i.id, quantity: i.quantity, damaged: Boolean(damaged[i.id]) })), reason, refundMethod: method })
         if (!result.ok) return setError(result.error)
         const refund = Number(result.refundPaise)
         const text = refund > 0 ? `ग्राहक को ${formatINR(refund / 100)} वापस दें` : `${formatINR(Number(result.creditPaise) / 100)} बाकी में से घट गए`
@@ -44,6 +46,7 @@ export function ReturnForm({ invoiceId, items }: { invoiceId: number; items: Ret
         speakHindi(text)
         setOpen(false)
         setQuantities({})
+        setDamaged({})
         router.refresh()
       } catch {
         setError('इंटरनेट नहीं है। फिर दबाएं, वापसी दो बार नहीं होगी')
@@ -61,8 +64,9 @@ export function ReturnForm({ invoiceId, items }: { invoiceId: number; items: Ret
         onClose={() => setOpen(false)}
         footer={
           <>
+            {damageNotMarked ? <p role="alert" className="mb-2 text-sm font-bold text-lux-rose">जिस सामान में नुकसान है, उसे खराब माल के रूप में चुनें।</p> : null}
             {error ? <p role="alert" className="mb-3 rounded-2xl bg-lux-rose-soft px-4 py-2.5 text-[14px] font-bold text-lux-rose">{error}</p> : null}
-            <button type="button" onClick={submit} disabled={saving || chosen.length === 0 || tooMany} className={`${primaryBtn} w-full`}>
+            <button type="button" onClick={submit} disabled={saving || chosen.length === 0 || tooMany || damageNotMarked} className={`${primaryBtn} w-full`}>
               {saving ? <Loader2 className="size-5 animate-spin" aria-hidden="true" /> : <Undo2 className="size-5" aria-hidden="true" />}
               {chosen.length > 0 ? `${chosen.map((i) => `${i.quantity} ${i.unit}`).join(', ')} वापस लें` : 'सामान चुनें'}
             </button>
@@ -81,6 +85,12 @@ export function ReturnForm({ invoiceId, items }: { invoiceId: number; items: Ret
                 <button type="button" onClick={() => change(item, item.left)} className="h-14 rounded-2xl bg-lux-gold-soft px-4 text-[15px] font-bold">सब</button>
               </div>
               {active === item.id ? <div className="mt-2"><NumberPad value={quantities[item.id] ?? ''} onChange={(v) => setQuantities((prev) => ({ ...prev, [item.id]: v }))} /></div> : null}
+              {Number(quantities[item.id]) > 0 ? (
+                <label className="mt-3 flex min-h-12 items-start gap-3 rounded-xl bg-lux-canvas p-3 text-sm">
+                  <input type="checkbox" className="mt-0.5 size-5 shrink-0 accent-lux-rose" disabled={saving} checked={Boolean(damaged[item.id])} onChange={(e)=>setDamaged((prev)=>({...prev,[item.id]:e.target.checked}))} />
+                  <span><strong className="block text-lux-ink">टूटा / खराब माल</strong><span className="text-xs text-lux-muted">चुनने पर यह मात्रा बेचने वाले स्टॉक में नहीं लौटेगी।</span></span>
+                </label>
+              ) : null}
               {Number(quantities[item.id]) > item.left ? <p role="alert" className="mt-2 text-[13px] font-bold text-lux-rose">बिल में इतना नहीं था</p> : null}
             </li>
           ))}
@@ -97,3 +107,4 @@ export function ReturnForm({ invoiceId, items }: { invoiceId: number; items: Ret
     </>
   )
 }
+

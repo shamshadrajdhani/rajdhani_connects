@@ -19,6 +19,7 @@ function AdminFields({ a }: { a?: AdminRow }) {
       <TextInput label="Full name" name="name" required defaultValue={a?.name} />
       <TextInput label="Email or username" name="login" required defaultValue={a ? (a.username ?? a.email) : ''} hint="Used to sign in." />
       <SelectInput label="Role" name="role" defaultValue={a?.role ?? 'admin'} options={ROLE_OPTIONS} />
+      <SelectInput label="दुकान की अनुमति" name="retailAccess" defaultValue={a?.retail_access ?? 'full'} options={[{value:'full',label:'पूरा एडमिन'},{value:'cashier',label:'केवल बिल / बिक्री'},{value:'stock',label:'केवल स्टॉक देखना'},{value:'cashier_stock',label:'बिल और स्टॉक देखना'}]} />
       <TextInput
         label={a ? 'New password' : 'Password'}
         name="password"
@@ -68,7 +69,7 @@ export default async function AdminsPage() {
                     </div>
                   </div>
                 </Td>
-                <Td className="capitalize">{a.role.replace(/_/g, ' ')}</Td>
+                <Td className="capitalize">{a.role.replace(/_/g, ' ')}<span className="block text-xs text-lux-muted">{({full:'पूरा एडमिन',cashier:'बिल',stock:'स्टॉक',cashier_stock:'बिल और स्टॉक'})[a.retail_access]}</span></Td>
                 <Td className="tabular-nums">{fmtNumber(Number(a.contractors))}</Td>
                 <Td>{a.last_login_at ? fmtDate(a.last_login_at) : 'Never'}</Td>
                 <Td>

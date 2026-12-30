@@ -3,7 +3,8 @@ import { SpeakReport } from '@/components/admin/retail/speak-report'
 import { SectionCard } from '@/components/admin/retail/form-ui'
 import { formatINR } from '@/lib/retail/money'
 import { PAYMENT_METHOD_LABELS, isPaymentMethod } from '@/lib/retail/types'
-import { getSalesReport } from '@/lib/server/retail-reports'
+import { requireAdmin } from '@/lib/server/auth'
+import { getBusinessReport, getSalesReport } from '@/lib/server/retail-reports'
 import type { ReportPeriod } from '@/lib/server/retail-settings'
 import { cn } from '@/lib/utils'
 
@@ -22,9 +23,11 @@ const rupeesHindi = (paise: number) => {
 }
 
 export default async function ReportsPage({ searchParams }: { searchParams: Promise<{ period?: string }> }) {
+  await requireAdmin()
   const { period } = await searchParams
   const active: ReportPeriod = period === 'week' || period === 'month' || period === 'year' ? period : 'today'
   const report = await getSalesReport(active)
+  const business = await getBusinessReport(active, report)
   const periodLabel = PERIODS.find((p) => p.value === active)?.label ?? 'आज'
   const topMax = Math.max(1, ...report.topProducts.map((p) => p.amountPaise))
   const catMax = Math.max(1, ...report.categorySales.map((c) => c.amountPaise))
@@ -41,7 +44,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
       <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-[13px] font-bold uppercase tracking-[0.14em] text-lux-gold">रिपोर्ट · Reports</p>
-          <h1 className="text-balance text-3xl font-extrabold tracking-tight text-lux-ink">दुकान की बिक्री</h1>
+          <h1 className="text-balance text-3xl font-extrabold tracking-tight text-lux-ink">दुकान का पूरा हिसाब</h1>
           <p className="mt-1 text-[15px] text-lux-muted">{report.startDate} से {report.endDate} तक</p>
         </div>
         <SpeakReport text={spoken} />
@@ -87,6 +90,31 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
         </div>
       </section>
 
+      <SectionCard title="खरीद, खर्च और पैसे का हिसाब">
+        <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+          {[
+            ['माल खरीदा',business.purchasePaise],
+            ['सप्लायर को दिए',business.supplierPaidPaise],
+            ['दुकान का खर्च',business.expensePaise],
+            ['सप्लायर का कुल बाकी',business.supplierOutstandingPaise],
+            ['खराब आया माल (खरीद मूल्य)',business.damagedPurchasePaise],
+            ['टूटा / खराब स्टॉक (लागत)',business.stockLossPaise],
+            ['शुद्ध नकद आया / गया',business.netCashMovementPaise],
+            ['सभी तरीकों से शुद्ध प्राप्ति',business.netMoneyMovementPaise],
+            ['अनुमानित बिक्री लाभ − खर्च और खराब माल',business.estimatedOperatingProfitPaise],
+            ['वर्तमान स्टॉक का खरीद मूल्य',business.inventoryValuePaise],
+          ].map(([label,value])=><div key={String(label)} className="rounded-2xl bg-lux-canvas p-3"><p className="text-sm font-bold text-lux-muted">{label}</p><strong className="text-lg text-lux-ink">{value===null?'अधूरा भाव':formatINR(Number(value)/100)}</strong></div>)}
+        </div>
+        <p className="text-xs text-lux-muted">खरीद बिल: {business.purchaseCount}। सप्लायर बाकी व वर्तमान स्टॉक का मूल्य आज तक का है। अनुमानित लाभ में बिक्री की दर्ज लागत व दुकान के खर्च हैं, कर समायोजन/अन्य देनदारियाँ नहीं। नकद आने-जाने की राशि गल्ले का अंतिम बैलेंस नहीं है।</p>
+      </SectionCard>
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        <SectionCard title="खर्च कहाँ हुआ">
+          {business.expenseGroups.length===0?<p className="text-lux-muted">कोई दर्ज खर्च नहीं</p>:business.expenseGroups.map(g=><div key={g.category} className="flex justify-between border-b border-lux-line py-2"><span>{g.category}</span><strong>{formatINR(g.amountPaise/100)}</strong></div>)}
+        </SectionCard>
+        <SectionCard title="सप्लायर भुगतान के तरीके">
+          {business.supplierGroups.length===0?<p className="text-lux-muted">कोई दर्ज भुगतान नहीं</p>:business.supplierGroups.map(g=><div key={g.method} className="flex justify-between border-b border-lux-line py-2"><span>{isPaymentMethod(g.method)?PAYMENT_METHOD_LABELS[g.method]:g.method}</span><strong>{formatINR(g.amountPaise/100)}</strong></div>)}
+        </SectionCard>
+      </div>
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <SectionCard title="सबसे ज़्यादा बिकने वाला सामान">
           {report.topProducts.length === 0 ? (
@@ -149,3 +177,4 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
     </div>
   )
 }
+

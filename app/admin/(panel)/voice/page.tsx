@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/server/auth'
 import Link from 'next/link'
 import { Calculator, Package, Users } from 'lucide-react'
 import { ShopVoice } from '@/components/admin/retail/shop-voice'
@@ -15,6 +16,7 @@ const MANUAL = [
 ]
 
 export default async function VoicePage() {
+  await requireAdmin()
   const [products, customers] = await Promise.all([listSellableProducts(), listCustomers()])
 
   return (

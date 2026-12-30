@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/server/auth'
 import { notFound } from 'next/navigation'
 import { RewardsNav, rewardHindi } from '@/components/admin/rewards/rewards-nav'
 import { OverviewTab } from '@/components/admin/rewards/overview-tab'
@@ -22,6 +23,7 @@ export default async function RewardsSectionPage({
   params: Promise<{ section: string }>
   searchParams: Promise<Record<string, string | undefined>>
 }) {
+  await requireAdmin()
   const [{ section: slug }, sp] = await Promise.all([params, searchParams])
   const section = findRewardSection(slug)
   if (!section) notFound()

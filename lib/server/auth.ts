@@ -1,4 +1,5 @@
 import { cache } from 'react'
+import { retailAccess, staffCan, staffHome, type RetailAccess, type StaffCapability } from '@/lib/retail/access'
 import { cookies, headers } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { execute, isDbConfigured, queryOne, withTransaction } from './db'
@@ -29,6 +30,7 @@ export interface AdminSession {
   name: string
   email: string
   role: 'super_admin' | 'admin'
+  retailAccess?: RetailAccess
 }
 
 export interface ContractorSession {
@@ -128,8 +130,8 @@ const STALE_SQL = `(s.expires_at < DATE_ADD(UTC_TIMESTAMP(), INTERVAL ${SESSION_
 export const getAdminSession = cache(async (): Promise<AdminSession | null> => {
   const tokenHash = await readSessionToken('admin')
   if (!tokenHash) return null
-  const row = await queryOne<{ sid: number; id: number; name: string; email: string; role: AdminSession['role']; stale: number }>(
-    `SELECT s.id AS sid, a.id, a.name, a.email, a.role, ${STALE_SQL}
+  const row = await queryOne<{ sid: number; id: number; name: string; email: string; role: AdminSession['role']; retail_access: string; stale: number }>(
+    `SELECT s.id AS sid, a.id, a.name, a.email, a.role, a.retail_access, ${STALE_SQL}
      FROM sessions s JOIN admins a ON a.id = s.admin_id
      WHERE s.token_hash = ? AND s.account_type = 'admin' AND s.revoked_at IS NULL
        AND s.expires_at > UTC_TIMESTAMP() AND a.status = 'active'`,
@@ -137,7 +139,7 @@ export const getAdminSession = cache(async (): Promise<AdminSession | null> => {
   )
   if (!row) return null
   await touchSession(row.sid, row.stale)
-  return { sessionId: row.sid, adminId: row.id, name: row.name, email: row.email, role: row.role }
+  return { sessionId: row.sid, adminId: row.id, name: row.name, email: row.email, role: row.role, retailAccess: row.role === 'super_admin' ? 'full' : retailAccess(row.retail_access) }
 })
 
 export const getContractorSession = cache(async (): Promise<ContractorSession | null> => {
@@ -179,9 +181,11 @@ export function contractorHomePath(session: ContractorSession) {
   return '/contractor'
 }
 
-export async function requireAdmin(options: { superAdmin?: boolean } = {}) {
+export async function requireAdmin(options: { superAdmin?: boolean; staffCapability?: StaffCapability } = {}) {
   const session = await getAdminSession()
   if (!session) redirect('/admin/login')
+  const access = session.retailAccess ?? 'full'
+  if (access !== 'full' && (options.superAdmin || !options.staffCapability || !staffCan(access, options.staffCapability))) redirect(staffHome(access))
   if (options.superAdmin && session.role !== 'super_admin') redirect('/admin')
   return session
 }

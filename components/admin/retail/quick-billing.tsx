@@ -4,6 +4,7 @@ import { useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { Calculator, Minus, Plus, Search, Trash2, Loader2 } from 'lucide-react'
+import { createStaffInvoiceAction } from '@/app/admin/staff-counter/actions'
 import { createInvoiceAction } from '@/app/admin/(panel)/retail-actions'
 import { computeInvoiceTotals, formatINR } from '@/lib/retail/money'
 import { billingUnitsFor, computeLine } from '@/lib/retail/units'
@@ -20,8 +21,8 @@ const lineKey=(p:RetailProduct,u:PricingUnit)=>productKey(p)+':'+u
 const makeLine=(p:RetailProduct,quantity:number,unit:PricingUnit):Line=>({key:lineKey(p,unit),product:p,quantity:String(quantity),unit})
 const qtyText=(n:number)=>String(Math.round(n*1000)/1000)
 
-export function QuickBilling({products,categories,defaultTaxRatePct,initialProductId,initialVariantId=null,initialQuantity=1,initialUnit=null}:{
-  products:RetailProduct[];categories:Category[];defaultTaxRatePct:number|null;initialProductId:number|null;initialVariantId?:number|null;initialQuantity?:number;initialUnit?:PricingUnit|null
+export function QuickBilling({products,categories,defaultTaxRatePct,initialProductId,initialVariantId=null,initialQuantity=1,initialUnit=null,staffMode=false}:{
+  products:RetailProduct[];categories:Category[];defaultTaxRatePct:number|null;initialProductId:number|null;initialVariantId?:number|null;initialQuantity?:number;initialUnit?:PricingUnit|null;staffMode?:boolean
 }){
   const router=useRouter()
   const initial=products.filter(p=>p.id===initialProductId&&(initialVariantId===null||(p.variantId??0)===initialVariantId))
@@ -116,7 +117,7 @@ export function QuickBilling({products,categories,defaultTaxRatePct,initialProdu
     posting.current=true;setSaving(true);setError('')
     key.current ||= crypto.randomUUID()
     try{
-      const result=await createInvoiceAction({
+      const result=await (staffMode?createStaffInvoiceAction:createInvoiceAction)({
         idempotencyKey:key.current,customerId:null,customerName:null,customerMobile:null,
         items:lines.map(l=>({productId:l.product.id,variantId:l.product.variantId??null,quantity:Number(l.quantity),unit:l.unit})),
         discount:null,received:totals.totalPaise/100,paymentMethod:method,notes:null,expectedTotalPaise:totals.totalPaise,source:'direct',sourceProjectId:null
@@ -124,7 +125,7 @@ export function QuickBilling({products,categories,defaultTaxRatePct,initialProdu
       if(!result.ok){setError(result.error);setUncertain(false);key.current='';speakHindi(result.error);return}
       setUncertain(true)
       speakHindi('बिल बन गया '+String(result.invoiceNumber))
-      router.push('/admin/bills/'+String(result.id))
+      router.push((staffMode?'/admin/staff-counter/receipt/':'/admin/bills/')+String(result.id))
     }catch{
       setUncertain(true);setError('इंटरनेट की समस्या। इसी बिल को फिर दबाएं — दो बार बिल नहीं बनेगा।')
     }finally{posting.current=false;setSaving(false)}
@@ -177,6 +178,6 @@ export function QuickBilling({products,categories,defaultTaxRatePct,initialProdu
       </div>
       <button disabled={saving||!canPost} onClick={post} className="flex min-h-14 w-full items-center justify-center gap-2 rounded-2xl bg-lux-ink px-3 text-lg font-extrabold text-white disabled:opacity-50">{saving?<Loader2 className="size-5 animate-spin"/>:null}{saving?'बिल बन रहा है…':uncertain?'इसी बिल को फिर भेजें':PAYMENT_METHOD_LABELS[method]+' मिला · '+formatINR(totals.totalPaise/100)+' · बिल बनाएं'}</button>
     </section>}
-    <Link href="/admin/billing?detail=1" className="text-center text-sm text-lux-muted underline">ग्राहक का उधार / विस्तृत बिल</Link>
+    {!staffMode&&<Link href="/admin/billing?detail=1" className="text-center text-sm text-lux-muted underline">ग्राहक का उधार / विस्तृत बिल</Link>}
   </div>
 }

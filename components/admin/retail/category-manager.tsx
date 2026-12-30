@@ -7,11 +7,12 @@ import { saveCategoryAction, uploadRetailImageAction } from '@/app/admin/(panel)
 import type { CategoryCard } from '@/lib/retail/types'
 import { Field, goldBtn, inputCls, selectCls } from './form-ui'
 
-type CategoryState = { name: string; hindiName: string; imageUrl: string; displayOrder: string; status: 'active' | 'inactive' }
+type CategoryState = { slug: string; name: string; hindiName: string; imageUrl: string; displayOrder: string; status: 'active' | 'inactive' }
 
 function CategoryEditor({ category }: { category: CategoryCard | null }) {
   const router = useRouter()
   const [state, setState] = useState<CategoryState>({
+    slug: category?.slug ?? '',
     name: category?.name ?? '',
     hindiName: category?.hindiName ?? '',
     imageUrl: category?.imageUrl ?? '',
@@ -53,7 +54,7 @@ function CategoryEditor({ category }: { category: CategoryCard | null }) {
         return
       }
       setMessage('सेव हो गया')
-      if (!category) setState({ name: '', hindiName: '', imageUrl: '', displayOrder: '0', status: 'active' })
+      if (!category) setState({ slug: '', name: '', hindiName: '', imageUrl: '', displayOrder: '0', status: 'active' })
       router.refresh()
     })
   }
@@ -91,6 +92,7 @@ function CategoryEditor({ category }: { category: CategoryCard | null }) {
           </div>
         </div>
       </div>
+      <details className="rounded-xl border border-lux-line p-3"><summary className="font-bold">श्रेणी कोड (वैकल्पिक)</summary><Field label="कोड (a-z, 0-9, -)"><input className={inputCls} value={state.slug} onChange={e=>set('slug',e.target.value)} placeholder="floor-tiles" /></Field></details>
       {error ? <p role="alert" className="rounded-2xl bg-lux-rose-soft px-4 py-2.5 text-[14px] font-bold text-lux-rose">{error}</p> : null}
       {message ? <p role="status" className="rounded-2xl bg-lux-green-soft px-4 py-2.5 text-[14px] font-bold text-lux-green">{message}</p> : null}
       <button type="button" onClick={save} disabled={saving} className={goldBtn + ' self-start'}>

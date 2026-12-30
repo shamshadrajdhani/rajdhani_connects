@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/server/auth'
 import Link from 'next/link'
 import { BookOpen, IndianRupee, ReceiptText, Search, UserPlus, Users } from 'lucide-react'
 import { CustomerForm } from '@/components/admin/retail/customer-form'
@@ -7,6 +8,7 @@ import { getCustomerSummary, listCustomers } from '@/lib/server/customers'
 export const metadata = { title: 'ग्राहक — Rajdhani Admin' }
 
 export default async function CustomersPage({ searchParams }: { searchParams: Promise<{ q?: string; page?: string }> }) {
+  await requireAdmin()
   const { q, page: rawPage } = await searchParams
   const page = Math.max(1, Math.min(100000, Math.floor(Number(rawPage) || 1)))
   const size = 48

@@ -4,7 +4,9 @@ import { fromPaise, toPaise } from '@/lib/retail/money'
 import { isPaymentMethod, type PricingUnit } from '@/lib/retail/types'
 import { writeAudit } from './audit'
 import { createInvoice, type BillingResult } from './billing'
-import { execute, query, queryOne } from './db'
+import { execute, query, queryOne, withTransaction } from './db'
+import { lockProjectRevision } from './quotation-revisions'
+import { randomUUID } from 'node:crypto'
 import { listSellableProducts } from './retail-products'
 import { getRetailSettings, istToday } from './retail-settings'
 
@@ -124,6 +126,7 @@ export const houseProjectInputSchema = z.object({
     .partial()
     .default({}),
   status: z.enum(['draft', 'quotation']).default('draft'),
+  reviseIssued: z.boolean().default(false),
 })
 
 export async function loadEstimatorContext() {
@@ -160,30 +163,43 @@ export async function saveHouseProject(admin: Admin, rawInput: unknown): Promise
       input.status,
     ]
 
-    if (input.id) {
-      const existing = await queryOne<{ id: number; status: string }>('SELECT id, status FROM house_projects WHERE id = ?', [input.id])
-      if (!existing) return { ok: false, error: 'प्रोजेक्ट नहीं मिला' }
-      if (existing.status === 'converted') return { ok: false, error: 'इस कोटेशन का बिल बन चुका है — बदलाव के लिए नई कॉपी बनाएं' }
-      await execute(
-        `UPDATE house_projects SET title = ?, customer_id = ?, customer_name = ?, customer_mobile = ?, site_location = ?, house_length_ft = ?, house_width_ft = ?, floors = ?, wastage_pct = ?, config_json = ?, spaces_json = ?, result_json = ?, total_amount = ?, status = ? WHERE id = ?`,
-        [...payload, input.id],
-      )
-      await writeAudit({ actorType: 'admin', actorId: admin.adminId, action: 'house_project.update', entityType: 'house_project', entityId: input.id, summary: `Estimate updated: ${input.title}` })
-      const row = await queryOne<{ project_number: string }>('SELECT project_number FROM house_projects WHERE id = ?', [input.id])
-      return { ok: true, id: input.id, projectNumber: row?.project_number ?? '', totalPaise: result.totals.totalCostPaise }
-    }
+    const shopSnapshot = JSON.stringify({ shopName: settings.shopName, shopAddress: settings.shopAddress, shopPhone: settings.shopPhone })
+    return await withTransaction(async (conn) => {
+      let revisionRootId: number | null = null
+      let revisionNo = 1
+      if (input.id) {
+        const existing = await lockProjectRevision(input.id, conn)
+        if (!existing) return { ok: false as const, error: 'प्रोजेक्ट नहीं मिला' }
+        if (existing.latestId !== input.id) return { ok: false as const, error: 'इस कोटेशन का नया संशोधन मौजूद है — हिस्ट्री से उसे खोलें' }
+        if (existing.row.status === 'converted' || existing.row.status === 'archived') return { ok: false as const, error: 'यह कोटेशन बंद है या बिल बन चुका है — नए प्रोजेक्ट से शुरू करें' }
+        if (existing.row.status === 'quotation') {
+          if (!input.reviseIssued) return { ok: false as const, error: 'जारी कोटेशन नहीं बदल सकता — नया संशोधन बनाएं' }
+          revisionRootId = existing.rootId
+          revisionNo = existing.latestRevision + 1
+        } else {
+          if (input.reviseIssued) return { ok: false as const, error: 'ड्राफ्ट को सीधे सेव करें' }
+          await execute(
+            "UPDATE house_projects SET title=?, customer_id=?, customer_name=?, customer_mobile=?, site_location=?, house_length_ft=?, house_width_ft=?, floors=?, wastage_pct=?, config_json=?, spaces_json=?, result_json=?, total_amount=?, status=?, issued_at=IF(?='quotation', UTC_TIMESTAMP(), NULL), quote_shop_json=IF(?='quotation', ?, NULL) WHERE id=? AND status='draft'",
+            [...payload, input.status, input.status, shopSnapshot, input.id], conn,
+          )
+          await writeAudit({ actorType: 'admin', actorId: admin.adminId, action: input.status === 'quotation' ? 'house_project.issue' : 'house_project.update', entityType: 'house_project', entityId: input.id, summary: 'Estimate saved: ' + input.title }, conn)
+          return { ok: true as const, id: input.id, projectNumber: String(existing.row.project_number), totalPaise: result.totals.totalCostPaise }
+        }
+      } else if (input.reviseIssued) {
+        return { ok: false as const, error: 'संशोधन के लिए पुराना कोटेशन चुनें' }
+      }
 
-    const yy = istToday().slice(2, 4)
-    const inserted = await execute(
-      `INSERT INTO house_projects (project_number, title, customer_id, customer_name, customer_mobile, site_location, house_length_ft, house_width_ft, floors, wastage_pct, config_json, spaces_json, result_json, total_amount, status, created_by_admin_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [`TMP-${Date.now()}-${Math.floor(Math.random() * 1000)}`, ...payload, admin.adminId],
-    )
-    const id = Number(inserted.insertId)
-    const projectNumber = `HS-${yy}-${String(id).padStart(4, '0')}`
-    await execute('UPDATE house_projects SET project_number = ? WHERE id = ?', [projectNumber, id])
-    await writeAudit({ actorType: 'admin', actorId: admin.adminId, action: 'house_project.create', entityType: 'house_project', entityId: id, summary: `Estimate saved: ${input.title}` })
-    return { ok: true, id, projectNumber, totalPaise: result.totals.totalCostPaise }
+      const yy = istToday().slice(2, 4)
+      const inserted = await execute(
+        "INSERT INTO house_projects (project_number,title,customer_id,customer_name,customer_mobile,site_location,house_length_ft,house_width_ft,floors,wastage_pct,config_json,spaces_json,result_json,total_amount,status,created_by_admin_id,revision_root_id,revision_no,issued_at,quote_shop_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,IF(?='quotation', UTC_TIMESTAMP(), NULL),IF(?='quotation', ?, NULL))",
+        ['TMP-' + randomUUID().replace(/-/g, '').slice(0, 25), ...payload, admin.adminId, revisionRootId, revisionNo, input.status, input.status, shopSnapshot], conn,
+      )
+      const id = Number(inserted.insertId)
+      const projectNumber = 'HS-' + yy + '-' + String(id).padStart(4, '0')
+      await execute('UPDATE house_projects SET project_number=? WHERE id=?', [projectNumber, id], conn)
+      await writeAudit({ actorType: 'admin', actorId: admin.adminId, action: revisionRootId ? 'house_project.revise' : 'house_project.create', entityType: 'house_project', entityId: id, summary: 'Estimate saved: ' + input.title, metadata: { revisionRootId, revisionNo, previousId: input.id ?? null } }, conn)
+      return { ok: true as const, id, projectNumber, totalPaise: result.totals.totalCostPaise }
+    })
   } catch (error) {
     console.error('saveHouseProject failed', error)
     return { ok: false, error: 'हिसाब सेव नहीं हो सका — फिर कोशिश करें' }
@@ -200,11 +216,16 @@ export interface HouseProjectListItem {
   status: 'draft' | 'quotation' | 'converted' | 'archived'
   createdAt: string
   spaceCount: number
+  revisionNo: number
+  rootId: number
+  latestId: number
+  issuedAt: string | null
 }
 
 export async function listHouseProjects(limit = 60): Promise<HouseProjectListItem[]> {
   const rows = await query<Record<string, unknown>>(
-    `SELECT hp.id, hp.project_number, hp.title, hp.customer_id, COALESCE(c.name, hp.customer_name) AS customer_name, hp.total_amount, hp.status, hp.created_at,
+    `SELECT hp.id, hp.project_number, hp.title, hp.customer_id, CASE WHEN hp.status='draft' THEN COALESCE(c.name,hp.customer_name) ELSE hp.customer_name END AS customer_name, hp.total_amount, hp.status, hp.created_at, hp.revision_no, COALESCE(hp.revision_root_id,hp.id) AS root_id, hp.issued_at,
+       (SELECT h.id FROM house_projects h WHERE h.id=COALESCE(hp.revision_root_id,hp.id) OR h.revision_root_id=COALESCE(hp.revision_root_id,hp.id) ORDER BY h.revision_no DESC,h.id DESC LIMIT 1) AS latest_id,
        LENGTH(hp.spaces_json) - LENGTH(REPLACE(hp.spaces_json, '"type"', '')) AS space_marker
      FROM house_projects hp LEFT JOIN customers c ON c.id = hp.customer_id ORDER BY hp.id DESC LIMIT ${Math.min(Math.max(limit, 1), 200)}`,
   )
@@ -217,6 +238,8 @@ export async function listHouseProjects(limit = 60): Promise<HouseProjectListIte
     totalAmount: Number(r.total_amount) || 0,
     status: (r.status as HouseProjectListItem['status']) ?? 'draft',
     createdAt: String(r.created_at),
+    revisionNo: Number(r.revision_no) || 1,
+    rootId: Number(r.root_id), latestId: Number(r.latest_id), issuedAt: (r.issued_at as string | null) ?? null,
     // Each space object carries exactly one "type" key, so the marker count is the room count.
     spaceCount: Math.max(0, Number(r.space_marker) || 0),
   }))
@@ -233,6 +256,8 @@ export interface HouseProjectDetail extends HouseProjectListItem {
   config: EstimateConfig
   spaces: SpaceInput[]
   result: EstimateResult
+  snapshotVerified: boolean
+  quoteShop: { shopName: string; shopAddress: string | null; shopPhone: string | null } | null
 }
 
 export async function getHouseProject(id: number): Promise<HouseProjectDetail | null> {
@@ -256,9 +281,23 @@ export async function getHouseProject(id: number): Promise<HouseProjectDetail | 
   }
   const config: EstimateConfig = { ...settings.estimate, ...saved, wastagePct }
   let result = computeEstimate(spaces, products, config)
+  let snapshotVerified = false
   if (row.status !== 'draft' && row.result_json) {
-    try { const snapshot = JSON.parse(String(row.result_json)) as EstimateResult; if (snapshot.totals && Array.isArray(snapshot.materials) && Array.isArray(snapshot.unassigned)) result = snapshot } catch { /* historical malformed snapshot: use recoverable estimate */ }
+    try {
+      const snapshot = JSON.parse(String(row.result_json)) as EstimateResult
+      if (snapshot.totals && Number.isFinite(snapshot.totals.totalCostPaise) && Array.isArray(snapshot.materials) && Array.isArray(snapshot.extras) && Array.isArray(snapshot.spaces) && Array.isArray(snapshot.unassigned)) {
+        result = snapshot
+        snapshotVerified = true
+      }
+    } catch { /* malformed historic snapshot may be viewed as a recovered draft only */ }
   }
+  let quoteShop: HouseProjectDetail['quoteShop'] = null
+  try {
+    const snapshot = JSON.parse(String(row.quote_shop_json ?? 'null'))
+    if (snapshot && typeof snapshot.shopName === 'string') quoteShop = { shopName: snapshot.shopName, shopAddress: typeof snapshot.shopAddress === 'string' ? snapshot.shopAddress : null, shopPhone: typeof snapshot.shopPhone === 'string' ? snapshot.shopPhone : null }
+  } catch { /* old quotes did not snapshot shop metadata */ }
+  const rootId = Number(row.revision_root_id ?? row.id)
+  const latest = await queryOne<{ id: number }>('SELECT id FROM house_projects WHERE id=? OR revision_root_id=? ORDER BY revision_no DESC,id DESC LIMIT 1', [rootId, rootId])
   return {
     id: Number(row.id),
     projectNumber: String(row.project_number),
@@ -276,6 +315,7 @@ export async function getHouseProject(id: number): Promise<HouseProjectDetail | 
     status: (row.status as HouseProjectDetail['status']) ?? 'draft',
     createdAt: String(row.created_at),
     spaceCount: spaces.length,
+    revisionNo: Number(row.revision_no) || 1, rootId, latestId: Number(latest?.id ?? row.id), issuedAt: (row.issued_at as string | null) ?? null, snapshotVerified, quoteShop,
     convertedInvoiceId: row.converted_invoice_id == null ? null : Number(row.converted_invoice_id),
     spaces,
     result,
@@ -293,6 +333,9 @@ export async function convertProjectToInvoice(
 ): Promise<BillingResult<{ invoiceId: number; invoiceNumber: string; duplicate: boolean }>> {
   const project = await getHouseProject(projectId)
   if (!project) return { ok: false, error: 'प्रोजेक्ट नहीं मिला' }
+  if (project.latestId !== project.id) return { ok: false, error: 'पुराना कोटेशन — नवीनतम संशोधन खोलें' }
+  if (project.status === 'draft' || project.status === 'archived') return { ok: false, error: 'पहले कोटेशन जारी करें' }
+  if (!project.snapshotVerified) return { ok: false, error: 'कोटेशन का पुराना हिसाब अधूरा है — नया संशोधन बनाएं' }
   if (project.convertedInvoiceId) {
     const invoice = await queryOne<{ id: number; invoice_number: string; status: string }>('SELECT id, invoice_number, status FROM invoices WHERE id = ?', [project.convertedInvoiceId])
     if (invoice && invoice.status === 'final') return { ok: true, invoiceId: Number(invoice.id), invoiceNumber: invoice.invoice_number, duplicate: true }
@@ -321,9 +364,15 @@ export async function convertProjectToInvoice(
     sourceProjectId: project.id,
   })
   if (!invoice.ok) return invoice
-  await execute("UPDATE house_projects SET status = 'converted', converted_invoice_id = ? WHERE id = ?", [invoice.id, project.id])
-  await writeAudit({ actorType: 'admin', actorId: admin.adminId, action: 'house_project.convert', entityType: 'house_project', entityId: project.id, summary: `Converted ${project.projectNumber} to invoice ${invoice.invoiceNumber}` })
   return { ok: true, invoiceId: invoice.id, invoiceNumber: invoice.invoiceNumber, duplicate: invoice.duplicate }
 }
 
+export async function listHouseProjectHistory(projectId: number) {
+  const parent = await queryOne<{ id: number; revision_root_id: number | null }>('SELECT id, revision_root_id FROM house_projects WHERE id=?', [projectId])
+  if (!parent) return []
+  const root = Number(parent.revision_root_id ?? parent.id)
+  return query<{ id: number; project_number: string; revision_no: number; total_amount: number | string; status: string; created_at: string; issued_at: string | null; converted_invoice_id: number | null }>('SELECT id, project_number,revision_no,total_amount,status,created_at,issued_at,converted_invoice_id FROM house_projects WHERE id=? OR revision_root_id=? ORDER BY revision_no DESC,id DESC', [root,root])
+}
+
 export const projectTotalPaise = (row: { total_amount: string | number }) => toPaise(row.total_amount)
+

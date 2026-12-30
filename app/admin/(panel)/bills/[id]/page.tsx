@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/server/auth'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { ArrowLeft, House } from 'lucide-react'
@@ -20,6 +21,7 @@ const STATUS_PILL: Record<string, { text: string; className: string }> = {
 }
 
 export default async function BillDetailPage({ params }: { params: Promise<{ id: string }> }) {
+  await requireAdmin()
   const { id } = await params
   const invoiceId = Number(id)
   if (!Number.isInteger(invoiceId) || invoiceId <= 0) notFound()

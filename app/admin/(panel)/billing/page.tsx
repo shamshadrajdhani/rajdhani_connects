@@ -1,3 +1,4 @@
+import { requireAdmin } from '@/lib/server/auth'
 import { QuickBilling } from '@/components/admin/retail/quick-billing'
 import { BillingWorkspace } from '@/components/admin/retail/billing-workspace'
 import { getBillDraft } from '@/lib/server/billing'
@@ -9,6 +10,7 @@ import { getRetailSettings } from '@/lib/server/retail-settings'
 export const metadata = { title: 'नया बिल — Rajdhani Admin' }
 
 export default async function BillingPage({ searchParams }: { searchParams: Promise<{ product?: string; draft?: string; detail?: string; qty?: string; variant?: string; unit?: string }> }) {
+  await requireAdmin()
   const { product, draft: draftKey, detail, qty, variant, unit } = await searchParams
   const [products, categories, customers, settings, draft] = await Promise.all([listSellableProducts(), listCategories(), detail === '1' || draftKey ? listCustomers() : Promise.resolve([]), getRetailSettings(), draftKey ? getBillDraft(draftKey) : null])
   const productId = Number(product)

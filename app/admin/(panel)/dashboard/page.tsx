@@ -7,6 +7,7 @@ import { listSellableProducts } from '@/lib/server/retail-products'
 import { getShopSummary } from '@/lib/server/retail-reports'
 
 export default async function AdminDashboardPage() {
+  await requireAdmin()
   const [admin, summary, products, customers, alerts, content] = await Promise.all([
     requireAdmin(),
     getShopSummary(),
